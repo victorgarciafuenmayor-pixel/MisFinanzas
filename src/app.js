@@ -222,7 +222,7 @@ function viewChart(set) {
     ${legend}${skipped ? `<p class="muted">${skipped} movimiento(s) no incluidos por falta de tasa.</p>` : ""}</div>`;
 }
 
-export const APP_VERSION = "2026.12.08-sync-diagnostico";
+export const APP_VERSION = "2026.12.08-sync-respaldo";
 const BACKUP_DAYS = 7;
 function backupBanner() {
   if (!state.transactions.length && !state.goals.length && !state.debts.length && !state.accounts.length) return "";
@@ -232,7 +232,7 @@ function backupBanner() {
     <div class="actions"><button class="primary" data-act="backup">Hacer respaldo</button></div></div>`;
 }
 
-async function exportBackup() {
+async function exportBackup({ downloadOnly = false } = {}) {
   const ids = usedReceiptIds();
   const stored = await allReceipts();
   if (ids.size && stored.filter((x) => ids.has(x.id)).length !== ids.size) throw new Error("Faltan capturas; no se creó un respaldo incompleto.");
@@ -245,14 +245,23 @@ async function exportBackup() {
   const json = JSON.stringify({ ...state, receipts }, null, 2);
   const name = `finanzas-ve-${today()}.json`;
   const file = new File([json], name, { type: "application/json" });
+  const download = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file);
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  };
   try {
-    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Respaldo Finanzas VE" });
-    else {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(file); a.download = name; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    }
-  } catch (e) { if (e?.name === "AbortError") return false; throw e; }
+    if (!downloadOnly && navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Respaldo Finanzas VE" });
+    else download();
+  } catch (e) {
+    if (e?.name === "AbortError") return false;
+    if (e?.name === "NotAllowedError") download();
+    else throw e;
+  }
   state.settings.lastBackup = Date.now();
   persist();
   return true;
@@ -828,7 +837,10 @@ function settingsDialog() {
     button.textContent = "Vinculando…";
     try {
       const hasLocalData = state.transactions.length || state.accounts.length || state.debts.length || state.goals.length;
-      if (hasLocalData && !(await exportBackup())) return;
+      if (hasLocalData) {
+        if (!(await exportBackup({ downloadOnly: true }))) return;
+        if (!confirm("Se inició la descarga del respaldo. Comprueba que se guardó el archivo antes de vincular. ¿Continuar?")) return;
+      }
       await sync.connect(hasLocalData);
       dlg.close(); render();
     }
