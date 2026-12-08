@@ -26,11 +26,11 @@ jobs:
         with:
           node-version: 22
       - name: Pruebas
-        run: npm test
-      - name: Preparar sitio
         run: |
-          mkdir _site
-          cp -r index.html manifest.webmanifest sw.js styles.css theme.css src icons _site/
+          npm ci
+          npm test
+      - name: Preparar sitio
+        run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -1,0 +1,27 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/private/{documentId} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true
+        && documentId == 'state';
+    }
+    match /users/{userId}/receipts/{receiptId} {
+      allow read: if request.auth != null && request.auth.uid == userId && request.auth.token.email_verified == true;
+      allow write: if request.auth != null && request.auth.uid == userId && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['count', 'mime'])
+        && request.resource.data.count is int
+        && request.resource.data.count > 0
+        && request.resource.data.count <= 21
+        && request.resource.data.mime == 'image/jpeg';
+      match /chunks/{index} {
+        allow read: if request.auth != null && request.auth.uid == userId && request.auth.token.email_verified == true;
+        allow write: if request.auth != null && request.auth.uid == userId && request.auth.token.email_verified == true
+          && request.resource.data.keys().hasOnly(['data'])
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 200000;
+      }
+    }
+  }
+}

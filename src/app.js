@@ -5,6 +5,7 @@ import {
 import { fetchRates } from "./rates.js";
 import { load, save, uid, hasLocal, idbLoad, normalize, putReceipt, getReceipt, deleteReceipt, allReceipts, replaceReceipts } from "./store.js";
 import { createAccountsPdf } from "./report.js";
+import { createSync } from "./sync.js";
 
 const REFRESH_MS = 60_000;
 const STALE_MS = 15 * 60_000;
@@ -13,13 +14,14 @@ const CATEGORIES = {
   expense: ["Comida", "Transporte", "Servicios", "Vivienda", "Salud", "Ocio", "Deudas", "Otro"],
 };
 const RATE_CARDS = [
-  { key: "bcvUsd", label: "BCV Dólar", sub: "Bs. por 1 USD", icon: "USD" },
+  { key: "bcvUsd", label: "BCV D�lar", sub: "Bs. por 1 USD", icon: "USD" },
   { key: "bcvEur", label: "BCV Euro", sub: "Bs. por 1 EUR", icon: "EUR" },
   { key: "binance", label: "Binance / Paralelo", sub: "Bs. por 1 USDT", icon: "P2P" },
 ];
 
 const hadLocal = hasLocal();
 let state = load();
+let sync = null;
 let tab = "rates";
 let rateErrors = {};
 let loading = false;
@@ -51,12 +53,12 @@ function expandableList(key, items, renderRow, wrapStyle = "margin-top:10px", pr
   return `<div style="${wrapStyle}"><div ${open ? 'style="max-height:45vh;overflow-y:auto"' : ""}>${shown.map(renderRow).join("")}</div>${toggle}</div>`;
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const persist = () => save(state);
+const persist = () => { const saved = save(state); sync?.changed(); return saved; };
 const today = () => new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD in local time
 
 const receiptFields = (id) => `<label for="f-receipt">Captura del movimiento (opcional)</label>
   <input id="f-receipt" name="receipt" type="file" accept="image/png,image/jpeg,image/webp">
-  <p class="muted">PNG, JPG o WebP. Se guarda en este dispositivo y en el respaldo.</p>
+  <p class="muted">PNG, JPG o WebP. Se guarda en este dispositivo, en el respaldo y, si vinculas tu cuenta, en tu espacio privado de sincronizaci�n.</p>
   ${id ? `<div class="actions"><button type="button" class="link" data-view-receipt="${esc(id)}">Ver captura actual</button></div>
     <label class="receipt-remove"><input type="checkbox" name="removeReceipt"> Quitar captura actual</label>` : ""}`;
 const usedReceiptIds = (data = state) => new Set([
@@ -98,7 +100,7 @@ async function selectedReceiptId(currentId, input, remove) {
 async function showReceipt(id) {
   try {
     const blob = await getReceipt(id);
-    if (!blob) throw new Error("La captura no está disponible en este dispositivo.");
+    if (!blob) throw new Error("La captura no est� disponible en este dispositivo.");
     const url = URL.createObjectURL(blob);
     const dlg = $("#dlg");
     if (dlg.open) {
@@ -122,7 +124,7 @@ async function showReceipt(id) {
 const rateVal = (key) => (state.rates[key] ? BigInt(state.rates[key].value) : null);
 
 function ageText(ts) {
-  if (!ts) return "—";
+  if (!ts) return "-";
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
   if (s < 60) return "hace segundos";
   if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
@@ -162,7 +164,7 @@ async function refreshRates() {
 function renderStatus() {
   const el = $("#status");
   const fetched = Math.max(0, ...Object.values(state.rates).map((r) => r?.fetchedAt || 0));
-  el.textContent = loading ? "Actualizando…" : navigator.onLine === false ? "Sin conexión" : fetched ? `Actualizado ${ageText(fetched)}` : "";
+  el.textContent = loading ? "Actualizando." : navigator.onLine === false ? "Sin conexi�n" : fetched ? `Actualizado ${ageText(fetched)}` : "";
 }
 
 /* ---------- views ---------- */
@@ -170,27 +172,27 @@ function viewRates() {
   const value = (key) => state.rates[key] ? `Bs. ${formatRate(BigInt(state.rates[key].value))}` : "Sin tasa";
   const detail = (key) => {
     const r = state.rates[key];
-    if (!r) return "Aún sin datos";
+    if (!r) return "A�n sin datos";
     if (r.manual) return "Tasa manual";
-    if (rateErrors[key]) return "Último valor guardado";
+    if (rateErrors[key]) return "�ltimo valor guardado";
     if (Date.now() - (r.fetchedAt || 0) > STALE_MS) return "Puede estar desactualizada";
     return `Actualizada ${ageText(r.updatedAt || r.fetchedAt)}`;
   };
   const edit = (key) => `<button class="rate-edit" data-act="manual" data-key="${key}" aria-label="Editar tasa ${key}">Editar</button>${state.rates[key]?.manual ? `<button class="rate-edit" data-act="auto" data-key="${key}">Auto</button>` : ""}`;
   const bcv = rateVal("bcvUsd"), bin = rateVal("binance");
   const gap = bcv && bin ? ((bin - bcv) * 10000n) / bcv : null;
-  return `<section class="rate-feature" aria-label="Tasa BCV del dólar">
-    <div class="rate-feature-top"><div class="rate-symbol" aria-hidden="true">$</div><div class="rate-feature-name"><strong>USD (BCV)</strong><span>Dólar oficial de referencia</span></div></div>
+  return `<section class="rate-feature" aria-label="Tasa BCV del d�lar">
+    <div class="rate-feature-top"><div class="rate-symbol" aria-hidden="true">$</div><div class="rate-feature-name"><strong>USD (BCV)</strong><span>D�lar oficial de referencia</span></div></div>
     <div class="rate-feature-value">${value("bcvUsd")}</div>
     <div class="rate-feature-meta"><span>${detail("bcvUsd")}</span>${edit("bcvUsd")}</div>
   </section>
   <section class="rate-list" aria-label="Otras tasas">
-    <div class="rate-item"><div class="rate-item-symbol" aria-hidden="true">€</div><div class="rate-item-copy"><strong>EUR (BCV)</strong><span>${detail("bcvEur")}</span></div><div class="rate-item-end"><strong>${value("bcvEur")}</strong>${edit("bcvEur")}</div></div>
-    <div class="rate-item"><div class="rate-item-symbol" aria-hidden="true">↗</div><div class="rate-item-copy"><strong>Binance / Paralelo</strong><span>Referencia aproximada · ${detail("binance")}</span></div><div class="rate-item-end"><strong>${value("binance")}</strong>${edit("binance")}</div></div>
+    <div class="rate-item"><div class="rate-item-symbol" aria-hidden="true">?</div><div class="rate-item-copy"><strong>EUR (BCV)</strong><span>${detail("bcvEur")}</span></div><div class="rate-item-end"><strong>${value("bcvEur")}</strong>${edit("bcvEur")}</div></div>
+    <div class="rate-item"><div class="rate-item-symbol" aria-hidden="true">?</div><div class="rate-item-copy"><strong>Binance / Paralelo</strong><span>Referencia aproximada � ${detail("binance")}</span></div><div class="rate-item-end"><strong>${value("binance")}</strong>${edit("binance")}</div></div>
     ${gap === null ? "" : `<div class="rate-item rate-gap"><div class="rate-item-symbol" aria-hidden="true">%</div><div class="rate-item-copy"><strong>Brecha</strong><span>Paralelo vs. BCV (USD)</span></div><strong class="gap-value">${gap > 0n ? "+" : ""}${formatScaled(gap, 2)}%</strong></div>`}
   </section>
-  <button class="primary rate-refresh" data-act="refresh" ${loading ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 7l2 5M4 12l2 5a7 7 0 0 0 12.5-2"/></svg>${loading ? "Actualizando…" : "Actualizar tasas"}</button>
-  <p class="rate-note"><span class="note-icon" aria-hidden="true">i</span>El dólar y el euro se consultan mediante un servicio comunitario. Binance / Paralelo es una referencia aproximada; verifica la tasa antes de operar.</p>`;
+  <button class="primary rate-refresh" data-act="refresh" ${loading ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9A7 7 0 0 1 18 7l2 5M4 12l2 5a7 7 0 0 0 12.5-2"/></svg>${loading ? "Actualizando." : "Actualizar tasas"}</button>
+  <p class="rate-note"><span class="note-icon" aria-hidden="true">i</span>El d�lar y el euro se consultan mediante un servicio comunitario. Binance / Paralelo es una referencia aproximada; verifica la tasa antes de operar.</p>`;
 }
 
 function monthKey(d) { return d.slice(0, 7); }
@@ -199,7 +201,7 @@ function viewChart(set) {
   const month = chartPeriod === "month" ? monthKey(today()) : null;
   const { rows, total, skipped } = expensesByCategory(state.transactions, set, month);
   const seg = `<div class="seg" style="margin-bottom:12px"><button data-period="month" aria-pressed="${chartPeriod === "month"}">Este mes</button><button data-period="all" aria-pressed="${chartPeriod === "all"}">Todo</button></div>`;
-  if (!rows.length || total === 0n) return `<h2>Gastos por categoría</h2><div class="card">${seg}<div class="empty" style="padding:24px 8px">Sin gastos en este período.</div></div>`;
+  if (!rows.length || total === 0n) return `<h2>Gastos por categor�a</h2><div class="card">${seg}<div class="empty" style="padding:24px 8px">Sin gastos en este per�odo.</div></div>`;
   const top = rows.slice(0, 7);
   const rest = rows.slice(7).reduce((a, r) => a + r.usd, 0n);
   const slices = rest > 0n ? [...top, { category: "Otras", usd: rest }] : top;
@@ -214,8 +216,8 @@ function viewChart(set) {
     const pct = Number((r.usd * 1000n) / total) / 10;
     return `<div class="row legend"><span class="dot" style="background:${CHART_COLORS[i]}"></span><span class="grow">${esc(r.category)}</span><span class="muted">${pct.toFixed(1).replace(".", ",")}%</span><span class="num">${formatMinor(r.usd, "USD")}</span></div>`;
   }).join("");
-  return `<h2>Gastos por categoría</h2><div class="card">${seg}
-    <div class="donut"><svg viewBox="0 0 42 42" role="img" aria-label="Gastos por categoría">${arcs}</svg>
+  return `<h2>Gastos por categor�a</h2><div class="card">${seg}
+    <div class="donut"><svg viewBox="0 0 42 42" role="img" aria-label="Gastos por categor�a">${arcs}</svg>
     <div class="donut-center"><div class="muted">Total</div><div class="num">${formatMinor(total, "USD")}</div></div></div>
     ${legend}${skipped ? `<p class="muted">${skipped} movimiento(s) no incluidos por falta de tasa.</p>` : ""}</div>`;
 }
@@ -226,14 +228,14 @@ function backupBanner() {
   if (!state.transactions.length && !state.goals.length && !state.debts.length && !state.accounts.length) return "";
   const last = state.settings.lastBackup;
   if (last && Date.now() - last < BACKUP_DAYS * 86400000) return "";
-  return `<div class="card warnbox"><b>Protege tus datos</b><div class="muted">${last ? `Tu último respaldo fue ${ageText(last)}.` : "Aún no has hecho un respaldo."} Guárdalo en Archivos o iCloud Drive.</div>
+  return `<div class="card warnbox"><b>Protege tus datos</b><div class="muted">${last ? `Tu �ltimo respaldo fue ${ageText(last)}.` : "A�n no has hecho un respaldo."} Gu�rdalo en Archivos o iCloud Drive.</div>
     <div class="actions"><button class="primary" data-act="backup">Hacer respaldo</button></div></div>`;
 }
 
 async function exportBackup() {
   const ids = usedReceiptIds();
   const stored = await allReceipts();
-  if (ids.size && stored.filter((x) => ids.has(x.id)).length !== ids.size) throw new Error("Faltan capturas; no se creó un respaldo incompleto.");
+  if (ids.size && stored.filter((x) => ids.has(x.id)).length !== ids.size) throw new Error("Faltan capturas; no se cre� un respaldo incompleto.");
   const receipts = await Promise.all(stored.filter((x) => ids.has(x.id)).map(async ({ id, blob }) => {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = "";
@@ -262,12 +264,12 @@ async function restoreBackup(raw) {
   const ids = usedReceiptIds(next);
   const receipts = Array.isArray(parsed.receipts) ? parsed.receipts : [];
   const restored = receipts.filter((r) => ids.has(r.id)).map((r) => {
-    if (r.mime !== "image/jpeg" || typeof r.data !== "string" || r.data.length > 3_000_000) throw new Error("Captura inválida en el respaldo.");
+    if (r.mime !== "image/jpeg" || typeof r.data !== "string" || r.data.length > 3_000_000) throw new Error("Captura inv�lida en el respaldo.");
     const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
     return { id: r.id, blob: new Blob([bytes], { type: r.mime }) };
   });
   if (ids.size !== new Set(restored.map((r) => r.id)).size) throw new Error("El respaldo no incluye todas las capturas de sus movimientos.");
-  if (!confirm("Esto reemplazará todos los datos actuales. ¿Continuar?")) return;
+  if (!confirm("Esto reemplazar� todos los datos actuales. �Continuar?")) return;
   await replaceReceipts(restored);
   state = next; persist(); $("#dlg").close(); render();
 }
@@ -289,13 +291,13 @@ function viewTx() {
   const balRows = CURRENCIES.map((c) => `<div class="row"><span class="muted">${c}</span><span class="num">${formatMinor(bal[c], c)}</span></div>`).join("");
   const list = newestFirst(state.transactions);
   const items = list.length
-    ? list.map((t) => `<div class="card tx"><div class="row"><span class="chip ${t.type}">${t.type === "income" ? "↓" : "↑"}</span><div class="grow"><b>${esc(t.category)}</b><div class="muted">${esc(t.date)}</div>${t.note ? `<div class="desc">${esc(t.note)}</div>` : ""}</div>
-      <div style="text-align:right"><div class="num ${t.type}">${t.type === "income" ? "+" : "−"}${formatMinor(BigInt(t.amountMinor), t.currency)}</div>
+    ? list.map((t) => `<div class="card tx"><div class="row"><span class="chip ${t.type}">${t.type === "income" ? "" : ""}</span><div class="grow"><b>${esc(t.category)}</b><div class="muted">${esc(t.date)}</div>${t.note ? `<div class="desc">${esc(t.note)}</div>` : ""}</div>
+      <div style="text-align:right"><div class="num ${t.type}">${t.type === "income" ? "+" : "-"}${formatMinor(BigInt(t.amountMinor), t.currency)}</div>
       <div class="tx-actions">${t.receiptId ? `<button class="link" data-act="view-receipt" data-rid="${esc(t.receiptId)}">Ver captura</button>` : ""}
       <button class="link" data-act="edit-tx" data-id="${esc(t.id)}">Editar</button><button class="link danger" data-act="del-tx" data-id="${esc(t.id)}">Borrar</button></div></div></div></div>`).join("")
-    : '<div class="empty">Aún no hay movimientos.<br>Toca + para registrar un ingreso o egreso.</div>';
+    : '<div class="empty">A�n no hay movimientos.<br>Toca + para registrar un ingreso o egreso.</div>';
   return `${backupBanner()}<div class="card hero"><div class="muted">Balance total (${state.settings.valuation === "binance" ? "tasa Binance" : "tasa BCV"})</div>
-    <div class="big">${totalUsd === null ? "—" : formatMinor(totalUsd, "USD")}</div>
+    <div class="big">${totalUsd === null ? "-" : formatMinor(totalUsd, "USD")}</div>
     ${totalUsd === null ? '<div class="muted">Faltan tasas para calcular el total.</div>' : ""}
     <div style="margin-top:10px">${balRows}</div></div>
     <div class="card row"><div><div class="muted">Ingresos del mes</div><div class="num income">${formatMinor(inc, "USD")}</div></div>
@@ -303,14 +305,14 @@ function viewTx() {
     ${partial ? '<p class="muted">Algunos movimientos no se incluyen por falta de tasa.</p>' : ""}
     ${viewChart(set)}
     <button class="primary" style="width:100%" data-act="add-tx">+ Agregar movimiento</button>
-    <div class="row"><h2>Historial</h2><span><button class="link" data-act="cats">Categorías</button><button class="link" data-act="settings">Ajustes y respaldo</button></span></div>
+    <div class="row"><h2>Historial</h2><span><button class="link" data-act="cats">Categor�as</button><button class="link" data-act="settings">Ajustes y respaldo</button></span></div>
     ${items}
 `;
 }
 
 function conversionOutput(f) {
   const amt = parseAmount(f.amount);
-  if (amt === null) return '<div class="muted">Escribe un monto válido.</div>';
+  if (amt === null) return '<div class="muted">Escribe un monto v�lido.</div>';
   const set = rateSet(f.source, f.custom);
   try {
     const out = convert(amt, f.from, f.to, set);
@@ -338,9 +340,9 @@ function viewConvert() {
     <label for="cv-amount">Monto</label><input id="cv-amount" inputmode="decimal" value="${esc(f.amount)}" autocomplete="off">
     <div class="row" style="align-items:flex-end;margin-top:4px">
       <div class="grow"><label for="cv-from">De</label><select id="cv-from">${opts(f.from)}</select></div>
-      <button data-act="swap" aria-label="Intercambiar">⇄</button>
+      <button data-act="swap" aria-label="Intercambiar">?</button>
       <div class="grow"><label for="cv-to">A</label><select id="cv-to">${opts(f.to)}</select></div></div>
-    <label>Tasa del dólar</label>
+    <label>Tasa del d�lar</label>
     <div class="seg">${srcBtn("bcv", "BCV")}${srcBtn("binance", "Binance")}${srcBtn("custom", "Otra")}</div>
     ${f.source === "custom" ? `<label for="cv-custom">Bs. por 1 USD</label><input id="cv-custom" inputmode="decimal" value="${esc(f.custom)}" placeholder="Ej: 45,50">` : ""}
     <div id="cv-out" style="margin-top:16px">${conversionOutput(f)}</div></div>
@@ -350,8 +352,8 @@ function viewConvert() {
 
 function hist(a) {
   return expandableList("acc:" + a.id, newestFirst(a.history), (h) => `
-    <div class="row account-history-row"><div class="grow"><div class="num ${h.kind === "in" ? "income" : "expense"}">${h.kind === "in" ? "+" : "−"}${formatMinor(BigInt(h.amountMinor), a.currency)}</div>
-     <div class="muted">${esc(h.date)}${h.note ? " · " + esc(h.note) : ""}</div></div>
+    <div class="row account-history-row"><div class="grow"><div class="num ${h.kind === "in" ? "income" : "expense"}">${h.kind === "in" ? "+" : "-"}${formatMinor(BigInt(h.amountMinor), a.currency)}</div>
+     <div class="muted">${esc(h.date)}${h.note ? " � " + esc(h.note) : ""}</div></div>
      <div class="account-move-actions">${h.receiptId ? `<button class="link" data-act="view-receipt" data-rid="${esc(h.receiptId)}">Captura</button>` : ""}
      <button class="link" data-act="edit-acc-move" data-id="${esc(a.id)}" data-mid="${esc(h.id)}">Editar</button>
      <button class="link danger" data-act="del-acc-move" data-id="${esc(a.id)}" data-mid="${esc(h.id)}">Quitar</button></div></div>`, "margin-top:10px", 2);
@@ -361,15 +363,15 @@ function viewAccounts() {
   const set = rateSet(state.settings.valuation);
   const { total, skipped } = accountsTotal(state.accounts, set);
   const cards = state.accounts.length ? state.accounts.map((a) => `
-    <div class="card"><div class="row"><div class="grow"><b>${esc(a.name)}</b><div class="muted">${a.currency === "VES" ? "Bs." : a.currency} · actualizado ${esc(ageText(a.updatedAt))}</div></div>
+    <div class="card"><div class="row"><div class="grow"><b>${esc(a.name)}</b><div class="muted">${a.currency === "VES" ? "Bs." : a.currency} � actualizado ${esc(ageText(a.updatedAt))}</div></div>
       <div class="big" style="font-size:24px">${formatMinor(BigInt(a.balanceMinor), a.currency)}</div></div>
       ${hist(a)}
-      <div class="actions"><button class="primary" data-act="acc-move" data-id="${esc(a.id)}">Registrar gasto o depósito</button></div>
+      <div class="actions"><button class="primary" data-act="acc-move" data-id="${esc(a.id)}">Registrar gasto o dep�sito</button></div>
       <div class="actions" style="margin-top:8px"><button data-act="set-balance" data-id="${esc(a.id)}">Actualizar saldo</button>
       <button data-act="edit-account" data-id="${esc(a.id)}">Editar</button><button class="danger" data-act="del-account" data-id="${esc(a.id)}">Eliminar</button></div></div>`).join("")
-    : '<div class="empty">Agrega tus cuentas (bancos, efectivo, Binance…) y el saldo que tienes en cada una.</div>';
-  return `<div class="card hero"><div class="muted">Total en tus cuentas (≈ USD)</div><div class="big">${state.accounts.length ? formatMinor(total, "USD") : "—"}</div>
-    <div class="muted" style="margin-top:6px">${state.accounts.length} cuenta${state.accounts.length === 1 ? "" : "s"} · sección independiente, no modifica Movimientos</div>
+    : '<div class="empty">Agrega tus cuentas (bancos, efectivo, Binance.) y el saldo que tienes en cada una.</div>';
+  return `<div class="card hero"><div class="muted">Total en tus cuentas (~ USD)</div><div class="big">${state.accounts.length ? formatMinor(total, "USD") : "-"}</div>
+    <div class="muted" style="margin-top:6px">${state.accounts.length} cuenta${state.accounts.length === 1 ? "" : "s"} � secci�n independiente, no modifica Movimientos</div>
     ${skipped ? '<div class="muted">Algunas cuentas no se suman por falta de tasa.</div>' : ""}</div>
      <div class="account-toolbar"><button class="primary" data-act="add-account">+ Nueva cuenta</button><button data-act="export-accounts">Exportar PDF</button></div>${cards}`;
 }
@@ -378,15 +380,15 @@ function chooseAccountsDialog() {
   if (!state.accounts.length) { alert("Agrega una cuenta antes de exportar."); return; }
   const dlg = $("#dlg");
   dlg.innerHTML = `<form id="export-form"><h2>Exportar cuentas</h2>
-    <p class="muted">Selecciona las cuentas que quieres incluir en el PDF. Se mostrarán sus saldos y movimientos.</p>
+    <p class="muted">Selecciona las cuentas que quieres incluir en el PDF. Se mostrar�n sus saldos y movimientos.</p>
     <div class="export-choices">${state.accounts.map((a) => `<label class="export-choice"><input type="checkbox" name="account" value="${esc(a.id)}" checked>
-      <span><b>${esc(a.name)}</b><small>${esc(a.currency)} · ${formatMinor(BigInt(a.balanceMinor), a.currency)}</small></span></label>`).join("")}</div>
-    <button type="button" class="link" id="export-toggle">Quitar selección</button>
+      <span><b>${esc(a.name)}</b><small>${esc(a.currency)} � ${formatMinor(BigInt(a.balanceMinor), a.currency)}</small></span></label>`).join("")}</div>
+    <button type="button" class="link" id="export-toggle">Quitar selecci�n</button>
     <div class="err-text" id="dlg-err" role="alert"></div>
     <div class="actions"><button type="button" data-close>Cancelar</button><button class="primary" type="submit">Crear PDF</button></div></form>`;
   dlg.querySelector("[data-close]").onclick = () => dlg.close();
   const choices = [...dlg.querySelectorAll('[name="account"]')], toggle = dlg.querySelector("#export-toggle");
-  const updateToggle = () => { toggle.textContent = choices.every((x) => x.checked) ? "Quitar selección" : "Seleccionar todas"; };
+  const updateToggle = () => { toggle.textContent = choices.every((x) => x.checked) ? "Quitar selecci�n" : "Seleccionar todas"; };
   toggle.onclick = () => { const all = !choices.every((x) => x.checked); choices.forEach((x) => { x.checked = all; }); updateToggle(); };
   choices.forEach((x) => x.onchange = updateToggle);
   dlg.querySelector("form").onsubmit = async (e) => {
@@ -401,7 +403,7 @@ function chooseAccountsDialog() {
       const receipts = [];
       for (const account of accounts) for (const movement of account.history) if (movement.receiptId) {
         const blob = await getReceipt(movement.receiptId);
-        if (!blob) throw new Error("No se encontró una captura de estas cuentas.");
+        if (!blob) throw new Error("No se encontr� una captura de estas cuentas.");
         receipts.push({ account: account.name, date: movement.date, note: movement.note, blob });
       }
       const blob = await createAccountsPdf(accounts, { totalLabel: `${label}: ${formatMinor(total, "USD")}`, receipts });
@@ -429,7 +431,7 @@ function viewDebts() {
   const cards = list.length ? list.map((d) => {
     const p = debtProgress(d);
     const badge = p.settled ? '<span class="badge">pagada</span>' : p.overdue ? '<span class="badge err">vencida</span>' : "";
-    const pays = expandableList("debt:" + d.id, newestFirst(d.payments), (x) => `<div class="row muted" style="padding:2px 0"><span>${esc(x.date)} · ${formatMinor(BigInt(x.amountMinor), d.currency)}</span><button class="link danger" data-act="del-pay" data-id="${esc(d.id)}" data-pid="${esc(x.id)}">Quitar</button></div>`, "margin-top:6px");
+    const pays = expandableList("debt:" + d.id, newestFirst(d.payments), (x) => `<div class="row muted" style="padding:2px 0"><span>${esc(x.date)} � ${formatMinor(BigInt(x.amountMinor), d.currency)}</span><button class="link danger" data-act="del-pay" data-id="${esc(d.id)}" data-pid="${esc(x.id)}">Quitar</button></div>`, "margin-top:6px");
     return `<div class="card"><div class="row"><div class="grow"><b>${esc(d.person)}</b>${badge}
       <div class="muted">${d.dueDate ? "Vence " + esc(d.dueDate) : "Sin fecha de vencimiento"}</div>${d.note ? `<div class="desc">${esc(d.note)}</div>` : ""}</div>
       <div style="text-align:right"><div class="big" style="font-size:22px">${formatMinor(p.remaining, d.currency)}</div><div class="muted">de ${formatMinor(p.principal, d.currency)}</div></div></div>
@@ -437,8 +439,8 @@ function viewDebts() {
       ${pays}
       <div class="actions">${p.settled ? "" : `<button class="primary" data-act="pay-debt" data-id="${esc(d.id)}">Abonar</button>`}
       <button data-act="edit-debt" data-id="${esc(d.id)}">Editar</button><button class="danger" data-act="del-debt" data-id="${esc(d.id)}">Eliminar</button></div></div>`;
-  }).join("") : `<div class="empty">${debtFilter === "owe" ? "No registras deudas tuyas." : "Nadie te debe, o aún no lo has registrado."}</div>`;
-  return `<div class="card hero"><div class="muted">Balance neto de deudas (en USD)</div><div class="big">${t.net < 0n ? "−" : ""}${formatMinor(t.net < 0n ? -t.net : t.net, "USD")}</div>
+  }).join("") : `<div class="empty">${debtFilter === "owe" ? "No registras deudas tuyas." : "Nadie te debe, o a�n no lo has registrado."}</div>`;
+  return `<div class="card hero"><div class="muted">Balance neto de deudas (en USD)</div><div class="big">${t.net < 0n ? "-" : ""}${formatMinor(t.net < 0n ? -t.net : t.net, "USD")}</div>
     <div class="row" style="margin-top:10px"><div><div class="muted">Debo</div><div class="num">${formatMinor(t.owe, "USD")}</div></div>
     <div style="text-align:right"><div class="muted">Me deben</div><div class="num">${formatMinor(t.owed, "USD")}</div></div></div>
     ${t.skipped ? '<div class="muted" style="margin-top:6px">Algunas deudas no se suman por falta de tasa.</div>' : ""}</div>
@@ -450,10 +452,10 @@ function viewGoals() {
   const cards = state.goals.length
     ? state.goals.map((g) => {
         const p = goalProgress(g);
-        const info = p.done ? "¡Meta lograda! 🎉"
-          : p.daysLeft !== null && p.daysLeft <= 0 ? "La fecha límite ya pasó"
-          : p.perMonthMinor !== null ? `Ahorra ${formatMinor(p.perMonthMinor, "USD")} al mes (${p.daysLeft} días restantes)` : "";
-        return `<div class="card"><div class="row"><div class="grow"><b>${esc(g.name)}</b><div class="muted">${g.deadline ? "Para " + esc(g.deadline) : "Sin fecha límite"}</div></div>
+        const info = p.done ? "�Meta lograda! ??"
+          : p.daysLeft !== null && p.daysLeft <= 0 ? "La fecha l�mite ya pas�"
+          : p.perMonthMinor !== null ? `Ahorra ${formatMinor(p.perMonthMinor, "USD")} al mes (${p.daysLeft} d�as restantes)` : "";
+        return `<div class="card"><div class="row"><div class="grow"><b>${esc(g.name)}</b><div class="muted">${g.deadline ? "Para " + esc(g.deadline) : "Sin fecha l�mite"}</div></div>
           <div class="num">${p.pct.toFixed(0)}%</div></div>
           <div class="bar" role="progressbar" aria-valuenow="${p.pct.toFixed(0)}" aria-valuemin="0" aria-valuemax="100"><i style="width:${p.pct}%"></i></div>
           <div class="row"><span class="num">${formatMinor(p.saved, "USD")}</span><span class="muted">de ${formatMinor(BigInt(g.targetMinor), "USD")}</span></div>
@@ -476,7 +478,9 @@ function render() {
   });
   const views = { rates: viewRates, tx: viewTx, convert: viewConvert, accounts: viewAccounts, debts: viewDebts, goals: viewGoals };
   const keep = document.activeElement?.id;
-  $("#view").innerHTML = views[tab]();
+  $("#view").innerHTML = localStorage.getItem("vef.sync.link.v1") && (!sync || sync.locked)
+    ? `<div class="card"><h2>Datos protegidos</h2><p>Inicia sesi�n con la cuenta vinculada para ver tus datos en este dispositivo. Los registros locales siguen guardados.</p><button class="primary" data-act="settings">Iniciar sesi�n</button></div>`
+    : views[tab]();
   if (keep && tab === "convert") { const el = document.getElementById(keep); if (el) { el.focus(); if (el.setSelectionRange && el.type !== "number") try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* n/a */ } } }
   renderStatus();
 }
@@ -514,18 +518,18 @@ function addTxDialog(existing = null) {
     <label>Moneda</label><input type="hidden" id="f-cur" name="currency" value="${existing?.currency ?? state.settings.lastCurrency ?? "USD"}">
     <div class="seg" id="tx-cur">${CURRENCIES.map((c) => `<button type="button" data-c="${c}">${c === "VES" ? "Bs." : c}</button>`).join("")}</div>
     <div class="muted" id="f-equiv" style="margin-top:6px;min-height:1.3em"></div>
-    <label for="f-cat">Categoría</label><select id="f-cat" name="category"></select>
-    <input id="f-newcat" name="newcat" maxlength="30" placeholder="Nombre de la nueva categoría" autocomplete="off" hidden style="margin-top:8px">
-    <label for="f-note">Descripción (opcional)</label><input id="f-note" name="note" maxlength="120" autocomplete="off" placeholder="Ej: Mercado de la semana" value="${esc(existing?.note ?? "")}">
+    <label for="f-cat">Categor�a</label><select id="f-cat" name="category"></select>
+    <input id="f-newcat" name="newcat" maxlength="30" placeholder="Nombre de la nueva categor�a" autocomplete="off" hidden style="margin-top:8px">
+    <label for="f-note">Descripci�n (opcional)</label><input id="f-note" name="note" maxlength="120" autocomplete="off" placeholder="Ej: Mercado de la semana" value="${esc(existing?.note ?? "")}">
      <label for="f-date">Fecha</label><input id="f-date" name="date" type="date" value="${existing?.date ?? today()}">
      ${receiptFields(existing?.receiptId)}`, async (d) => {
     const amountMinor = parseAmount(d.amount);
     if (amountMinor === null || amountMinor <= 0n) return "Escribe un monto mayor que cero.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inválida.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inv�lida.";
     let category = d.category;
     if (category === "__new__") {
       category = (d.newcat || "").trim();
-      if (!category) return "Escribe el nombre de la categoría.";
+      if (!category) return "Escribe el nombre de la categor�a.";
       const known = catsFor(type).find((c) => c.toLowerCase() === category.toLowerCase());
       if (known) category = known;
       else state.settings.customCats[type] = [...(state.settings.customCats[type] || []), category];
@@ -541,7 +545,7 @@ function addTxDialog(existing = null) {
   const fillCats = (pick) => {
     const cats = catsFor(type);
     if (pick && !cats.includes(pick)) cats.push(pick);
-    sel.innerHTML = cats.map((c) => `<option ${c === pick ? "selected" : ""}>${esc(c)}</option>`).join("") + '<option value="__new__">+ Nueva categoría…</option>';
+    sel.innerHTML = cats.map((c) => `<option ${c === pick ? "selected" : ""}>${esc(c)}</option>`).join("") + '<option value="__new__">+ Nueva categor�a.</option>';
     newcat.hidden = true;
   };
   const paintType = () => dlg.querySelectorAll("#tx-type button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.t === type)));
@@ -550,7 +554,7 @@ function addTxDialog(existing = null) {
     dlg.querySelectorAll("#tx-cur button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.c === cur.value)));
     const m = parseAmount(amt.value);
     const other = cur.value === "VES" ? "USD" : "VES";
-    try { equiv.textContent = m && m > 0n ? `≈ ${formatMinor(convert(m, cur.value, other, rateSet(state.settings.valuation)), other)}` : ""; } catch { equiv.textContent = ""; }
+    try { equiv.textContent = m && m > 0n ? `~ ${formatMinor(convert(m, cur.value, other, rateSet(state.settings.valuation)), other)}` : ""; } catch { equiv.textContent = ""; }
   };
   dlg.querySelectorAll("#tx-cur button").forEach((b) => (b.onclick = () => { cur.value = b.dataset.c; paintCur(); }));
   amt.addEventListener("input", paintCur);
@@ -568,7 +572,7 @@ function debtDialog(existing = null) {
     <label for="d-amt">Monto de la deuda</label><input id="d-amt" name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${existing ? esc(minorToInput(BigInt(existing.principalMinor))) : ""}">
     <label for="d-cur">Moneda</label><select id="d-cur" name="currency">${CURRENCIES.map((c) => `<option ${existing?.currency === c ? "selected" : ""}>${c}</option>`).join("")}</select>
     <label for="d-due">Fecha de vencimiento (opcional)</label><input id="d-due" name="dueDate" type="date" value="${existing?.dueDate ?? ""}">
-    <label for="d-note">Descripción (opcional)</label><input id="d-note" name="note" maxlength="120" autocomplete="off" placeholder="Ej: Préstamo para el carro" value="${esc(existing?.note ?? "")}">`, (d) => {
+    <label for="d-note">Descripci�n (opcional)</label><input id="d-note" name="note" maxlength="120" autocomplete="off" placeholder="Ej: Pr�stamo para el carro" value="${esc(existing?.note ?? "")}">`, (d) => {
     const person = (d.person || "").trim();
     const principal = parseAmount(d.amount);
     if (!person) return "Escribe el nombre de la persona o entidad.";
@@ -584,7 +588,7 @@ function debtDialog(existing = null) {
   });
   const paint = () => {
     dlg.querySelectorAll("#d-type button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.t === type)));
-    dlg.querySelector("#d-person-l").textContent = type === "owe" ? "¿A quién le debes?" : "¿Quién te debe?";
+    dlg.querySelector("#d-person-l").textContent = type === "owe" ? "�A qui�n le debes?" : "�Qui�n te debe?";
   };
   paint();
   dlg.querySelectorAll("#d-type button").forEach((b) => (b.onclick = () => { type = b.dataset.t; paint(); }));
@@ -598,11 +602,11 @@ function payDebtDialog(id) {
   dialog(`<p>${isOwe ? "Abono a" : "Cobro de"} <b>${esc(debt.person)}</b><br><span class="muted">Pendiente: ${formatMinor(p.remaining, debt.currency)}</span></p>
     <label for="p-amt">Monto (${debt.currency})</label><input id="p-amt" name="amount" inputmode="decimal" autocomplete="off" value="${esc(minorToInput(p.remaining))}">
     <label for="p-date">Fecha</label><input id="p-date" name="date" type="date" value="${today()}">
-    <label style="display:flex;gap:10px;align-items:center;font-size:14px;color:var(--text);font-weight:500"><input type="checkbox" name="link" checked style="width:22px;min-height:22px;flex:none"> Registrar también como ${isOwe ? "egreso" : "ingreso"} en Movimientos</label>`, (d) => {
+    <label style="display:flex;gap:10px;align-items:center;font-size:14px;color:var(--text);font-weight:500"><input type="checkbox" name="link" checked style="width:22px;min-height:22px;flex:none"> Registrar tambi�n como ${isOwe ? "egreso" : "ingreso"} en Movimientos</label>`, (d) => {
     const m = parseAmount(d.amount);
     if (m === null || m <= 0n) return "Escribe un monto mayor que cero.";
     if (m > p.remaining) return "El monto es mayor que lo que falta por pagar.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inválida.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inv�lida.";
     let txId = null;
     if (d.link) {
       txId = uid();
@@ -639,19 +643,19 @@ function accountMoveDialog(id, existing = null) {
   let kind = existing?.kind ?? "out";
   const linked = existing?.txId ? state.transactions.find((t) => t.id === existing.txId) : null;
   const dlg = dialog(`<p><b>${esc(acc.name)}</b><br><span class="muted">Saldo actual: ${formatMinor(BigInt(acc.balanceMinor), acc.currency)}</span></p>
-    <div class="seg" id="m-kind"><button type="button" data-k="out">Gasto</button><button type="button" data-k="in">Depósito</button></div>
+    <div class="seg" id="m-kind"><button type="button" data-k="out">Gasto</button><button type="button" data-k="in">Dep�sito</button></div>
     <label for="m-amt">Monto (${acc.currency === "VES" ? "Bs." : acc.currency})</label><input id="m-amt" name="amount" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${existing ? esc(minorToInput(BigInt(existing.amountMinor))) : ""}">
     <div class="muted" id="m-after" style="margin-top:6px;min-height:1.3em"></div>
-    <label for="m-note">Descripción (opcional)</label><input id="m-note" name="note" maxlength="120" autocomplete="off" placeholder="Ej: Supermercado" value="${esc(existing?.note ?? "")}">
+    <label for="m-note">Descripci�n (opcional)</label><input id="m-note" name="note" maxlength="120" autocomplete="off" placeholder="Ej: Supermercado" value="${esc(existing?.note ?? "")}">
     <label for="m-date">Fecha</label><input id="m-date" name="date" type="date" value="${existing?.date ?? today()}">
-    <label class="receipt-remove"><input type="checkbox" id="m-link" name="link" ${existing?.txId ? "checked" : ""}> Registrar también en Movimientos</label>
-    <div id="m-catwrap" ${existing?.txId ? "" : "hidden"}><label for="m-cat">Categoría</label><select id="m-cat" name="category"></select></div>
+    <label class="receipt-remove"><input type="checkbox" id="m-link" name="link" ${existing?.txId ? "checked" : ""}> Registrar tambi�n en Movimientos</label>
+    <div id="m-catwrap" ${existing?.txId ? "" : "hidden"}><label for="m-cat">Categor�a</label><select id="m-cat" name="category"></select></div>
     ${receiptFields(existing?.receiptId)}`, async (d) => {
     const m = parseAmount(d.amount);
     if (m === null || m <= 0n) return "Escribe un monto mayor que cero.";
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inválida.";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inv�lida.";
     const next = reviseAccountBalance(acc.balanceMinor, existing, kind, m);
-    if (next === null) return "El cambio dejaría el saldo de la cuenta negativo. Ajusta el monto.";
+    if (next === null) return "El cambio dejar�a el saldo de la cuenta negativo. Ajusta el monto.";
     const oldReceipt = existing?.receiptId;
     const receiptId = await selectedReceiptId(oldReceipt, d.receipt, !!d.removeReceipt);
     let txId = existing?.txId ?? null;
@@ -675,7 +679,7 @@ function accountMoveDialog(id, existing = null) {
     cat.innerHTML = catsFor(kind === "in" ? "income" : "expense").map((c) => `<option ${c === linked?.category ? "selected" : ""}>${esc(c)}</option>`).join("");
     const m = parseAmount(amt.value);
     const next = m && m > 0n ? reviseAccountBalance(acc.balanceMinor, existing, kind, m) : undefined;
-    after.textContent = next === undefined ? "" : next === null ? "El saldo quedaría negativo." : `Saldo después: ${formatMinor(next, acc.currency)}`;
+    after.textContent = next === undefined ? "" : next === null ? "El saldo quedar�a negativo." : `Saldo despu�s: ${formatMinor(next, acc.currency)}`;
   };
   dlg.querySelectorAll("#m-kind button").forEach((b) => (b.onclick = () => { kind = b.dataset.k; paint(); }));
   amt.addEventListener("input", paint);
@@ -690,7 +694,7 @@ function balanceDialog(id) {
   dialog(`<p>Saldo de <b>${esc(acc.name)}</b><br><span class="muted">Anterior: ${formatMinor(BigInt(acc.balanceMinor), acc.currency)}</span></p>
     <label for="b-bal">Nuevo saldo (${acc.currency === "VES" ? "Bs." : acc.currency})</label><input id="b-bal" name="balance" inputmode="decimal" autocomplete="off" value="${esc(minorToInput(BigInt(acc.balanceMinor)))}">`, (d) => {
     const bal = parseAmount(d.balance);
-    if (bal === null) return "Escribe un saldo válido (puede ser 0).";
+    if (bal === null) return "Escribe un saldo v�lido (puede ser 0).";
     acc.balanceMinor = bal.toString();
     acc.updatedAt = Date.now();
   });
@@ -701,7 +705,7 @@ function addGoalDialog() {
   dialog(`
     <label for="g-name">Nombre de la meta</label><input id="g-name" name="name" maxlength="50" autocomplete="off" placeholder="Fondo de emergencia">
     <label for="g-target">Monto objetivo (USD)</label><input id="g-target" name="target" inputmode="decimal" autocomplete="off" placeholder="1.000">
-    <label for="g-date">Fecha límite (opcional)</label><input id="g-date" name="deadline" type="date" min="${today()}">`, (d) => {
+    <label for="g-date">Fecha l�mite (opcional)</label><input id="g-date" name="deadline" type="date" min="${today()}">`, (d) => {
     const name = (d.name || "").trim();
     const target = parseAmount(d.target);
     if (!name) return "Ponle un nombre a la meta.";
@@ -727,9 +731,9 @@ function manualRateDialog(key) {
   const cur = state.rates[key];
   dialog(`<p>Tasa manual: <b>${card.label}</b></p>
     <label for="m-rate">${card.sub}</label><input id="m-rate" name="rate" inputmode="decimal" autocomplete="off" value="${cur ? esc(formatScaled(BigInt(cur.value), 8, 2, 4).replace(/\./g, "")) : ""}">
-    <p class="muted">Se usará en lugar de la automática hasta que toques "Auto".</p>`, (d) => {
+    <p class="muted">Se usar� en lugar de la autom�tica hasta que toques "Auto".</p>`, (d) => {
     const r = parseRate(d.rate);
-    if (r === null) return "Tasa inválida.";
+    if (r === null) return "Tasa inv�lida.";
     state.rates[key] = { value: r.toString(), updatedAt: Date.now(), fetchedAt: Date.now(), source: "Manual", manual: true };
   });
 }
@@ -744,9 +748,9 @@ function categoriesDialog(type = "expense") {
     }).join("");
     dlg.innerHTML = `<div class="seg"><button type="button" data-t="expense" aria-pressed="${type === "expense"}">Egresos</button><button type="button" data-t="income" aria-pressed="${type === "income"}">Ingresos</button></div>
       <div style="margin:12px 0;max-height:38vh;overflow:auto">${rows}</div>
-      <form id="cat-form" class="row"><input id="cat-new" maxlength="30" placeholder="Nueva categoría" autocomplete="off"><button class="primary" type="submit">Agregar</button></form>
+      <form id="cat-form" class="row"><input id="cat-new" maxlength="30" placeholder="Nueva categor�a" autocomplete="off"><button class="primary" type="submit">Agregar</button></form>
       <div class="err-text" id="dlg-err" role="alert"></div>
-      <p class="muted">Quitar una categoría no borra los movimientos que ya la usan.</p>
+      <p class="muted">Quitar una categor�a no borra los movimientos que ya la usan.</p>
       <div class="actions"><button type="button" id="cat-done" class="primary">Listo</button></div>`;
     dlg.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => { type = b.dataset.t; paint(); }));
     dlg.querySelectorAll("[data-del]").forEach((b) => (b.onclick = () => {
@@ -757,7 +761,7 @@ function categoriesDialog(type = "expense") {
       e.preventDefault();
       const name = dlg.querySelector("#cat-new").value.trim();
       if (!name) return;
-      if (catsFor(type).some((c) => c.toLowerCase() === name.toLowerCase())) { dlg.querySelector("#dlg-err").textContent = "Esa categoría ya existe."; return; }
+      if (catsFor(type).some((c) => c.toLowerCase() === name.toLowerCase())) { dlg.querySelector("#dlg-err").textContent = "Esa categor�a ya existe."; return; }
       state.settings.customCats[type] = [...custom, name];
       persist(); render(); paint();
       dlg.querySelector("#cat-new").focus();
@@ -769,9 +773,26 @@ function categoriesDialog(type = "expense") {
 }
 
 function settingsDialog() {
+  if (localStorage.getItem("vef.sync.link.v1") && (!sync || sync.locked)) {
+    const dlg = dialog(`<h2>Datos protegidos</h2>
+      <p class="muted">Inicia sesi�n con la cuenta vinculada para volver a ver tus datos. Permanecen guardados en este dispositivo.</p>
+      ${sync?.available ? '<button type="button" id="s-login">Iniciar sesi�n</button>' : '<p>La configuraci�n de nube no est� disponible.</p>'}`, () => {});
+    dlg.querySelector('button[type="submit"]').hidden = true;
+    dlg.querySelector("#s-login")?.addEventListener("click", () => signInDialog(false));
+    return;
+  }
   const dlg = dialog(`
+    <h2>Cuenta y sincronizaci�n</h2>
+    <p class="muted">${sync?.status || "Preparando sincronizaci�n"}${sync?.email ? ` � ${esc(sync.email)}` : ""}</p>
+    ${sync?.available ? `<div class="actions" style="margin-top:0">
+      ${sync.signedIn ? `<button type="button" id="s-link" ${sync.linked ? "disabled" : ""}>Vincular este dispositivo</button><button type="button" id="s-verify">Ya verifiqu� mi correo</button><button type="button" id="s-resend">Reenviar enlace</button><button type="button" id="s-out">Cerrar sesi�n</button>` :
+      '<button type="button" id="s-login">Iniciar sesi�n</button><button type="button" id="s-register">Crear cuenta</button>'}
+      ${sync.linked && sync.status.startsWith("Conflicto") ? '<button type="button" id="s-cloud">Usar versi�n de la nube</button>' : ""}
+    </div>
+    <p class="muted">Vincula primero el dispositivo que tiene tus registros. En el segundo, inicia sesi�n con la misma cuenta. Si ambos contienen registros, guarda un respaldo antes de combinarlos.</p>` :
+      '<p class="muted">La sincronizaci�n a�n no est� configurada. Tus datos locales permanecen disponibles.</p>'}
     <label for="s-theme">Apariencia</label>
-    <select id="s-theme" name="theme"><option value="system" ${(state.settings.theme || "system") === "system" ? "selected" : ""}>Según el teléfono</option><option value="light" ${state.settings.theme === "light" ? "selected" : ""}>Claro</option><option value="dark" ${state.settings.theme === "dark" ? "selected" : ""}>Oscuro</option></select>
+    <select id="s-theme" name="theme"><option value="system" ${(state.settings.theme || "system") === "system" ? "selected" : ""}>Seg�n el tel�fono</option><option value="light" ${state.settings.theme === "light" ? "selected" : ""}>Claro</option><option value="dark" ${state.settings.theme === "dark" ? "selected" : ""}>Oscuro</option></select>
     <label for="s-val">Valorar el balance con</label>
     <select id="s-val" name="valuation"><option value="bcv" ${state.settings.valuation === "bcv" ? "selected" : ""}>Tasa BCV</option><option value="binance" ${state.settings.valuation === "binance" ? "selected" : ""}>Tasa Binance</option></select>
     <h2>Tasa Binance</h2>
@@ -779,24 +800,77 @@ function settingsDialog() {
     <input id="s-adj" name="adjust" inputmode="decimal" autocomplete="off" placeholder="0" value="${esc(state.settings.parallelAdjust)}">
     <p class="muted">Se suma a la tasa de referencia para acercarla al precio que ves en Binance. Ej: 3</p>
     <h2>Respaldo</h2>
-    <p class="muted">Tus datos se guardan en este iPhone con doble copia interna. Último respaldo: ${state.settings.lastBackup ? ageText(state.settings.lastBackup) : "nunca"}. Guarda un respaldo en Archivos o iCloud Drive para no perderlos si borras la app.</p>
+    <p class="muted">Tus datos se guardan en este dispositivo con doble copia interna. �ltimo respaldo: ${state.settings.lastBackup ? ageText(state.settings.lastBackup) : "nunca"}. Guarda un respaldo fuera de la app para poder recuperarlos si borras sus datos.</p>
     <div class="actions" style="margin-top:0"><button type="button" id="s-exp">Exportar</button><button type="button" id="s-imp">Importar</button></div>
     <input type="file" id="s-file" accept="application/json" hidden>
-    <p class="muted" style="margin-top:14px">Versión ${APP_VERSION}</p>`, (d) => {
+    <p class="muted" style="margin-top:14px">Versi�n ${APP_VERSION}</p>`, (d) => {
     const raw = (d.adjust || "").trim();
-    if (raw && parseDecimal(raw, 8) === null) return "El ajuste debe ser un número.";
+    if (raw && parseDecimal(raw, 8) === null) return "El ajuste debe ser un n�mero.";
     state.settings.valuation = d.valuation;
     state.settings.theme = d.theme;
     if (raw !== state.settings.parallelAdjust) { state.settings.parallelAdjust = raw; setTimeout(refreshRates, 0); }
   });
   dlg.querySelector("#s-exp").onclick = () => exportBackup().then((ok) => ok && render()).catch(() => { dlg.querySelector("#dlg-err").textContent = "No se pudo crear el respaldo."; });
+  dlg.querySelector("#s-login")?.addEventListener("click", () => signInDialog(false));
+  dlg.querySelector("#s-register")?.addEventListener("click", () => signInDialog(true));
+  dlg.querySelector("#s-verify")?.addEventListener("click", async () => {
+    try { await sync.verify(); dlg.close(); settingsDialog(); }
+    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
+  });
+  dlg.querySelector("#s-resend")?.addEventListener("click", async () => {
+    try { await sync.resendVerification(); dlg.querySelector("#dlg-err").textContent = "Revisa tu correo."; }
+    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
+  });
+  dlg.querySelector("#s-link")?.addEventListener("click", async () => {
+    try {
+      const hasLocalData = state.transactions.length || state.accounts.length || state.debts.length || state.goals.length;
+      if (hasLocalData && !(await exportBackup())) return;
+      await sync.connect(hasLocalData);
+      dlg.close(); render();
+    }
+    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "No se pudo vincular."; }
+  });
+  dlg.querySelector("#s-out")?.addEventListener("click", async () => {
+    await sync.logout(); dlg.close(); render();
+  });
+  dlg.querySelector("#s-cloud")?.addEventListener("click", async () => {
+    try {
+      const ok = await exportBackup();
+      if (!ok) return;
+      if (!confirm("Se guard� una copia de este dispositivo. �Usar ahora la versi�n de la nube?")) return;
+      await sync.resolveByCloud(); dlg.close(); render();
+    } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "No se pudo recuperar la nube."; }
+  });
   const file = dlg.querySelector("#s-file");
   dlg.querySelector("#s-imp").onclick = () => file.click();
   file.onchange = async () => {
     try {
       await restoreBackup(await file.files[0].text());
-    } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "Archivo de respaldo inválido."; }
+    } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "Archivo de respaldo inv�lido."; }
   };
+}
+
+function signInDialog(create) {
+  $("#dlg").close();
+  const dlg = dialog(`<h2>${create ? "Crear cuenta" : "Iniciar sesi�n"}</h2>
+    <label for="auth-email">Correo electr�nico</label><input id="auth-email" name="email" type="email" autocomplete="username" required>
+    <label for="auth-password">Contrase�a</label><input id="auth-password" name="password" type="password" autocomplete="${create ? "new-password" : "current-password"}" required minlength="${create ? 12 : 1}">
+    <p class="muted">Usa la misma cuenta en tus dispositivos. La contrase�a nunca se guarda en el c�digo de la app.</p>`, async ({ email, password }) => {
+    if (!email || !password) return "Escribe tu correo y contrase�a.";
+    await sync.login(email.trim(), password, create);
+  });
+  dlg.querySelector('button[type="submit"]').textContent = create ? "Crear cuenta" : "Entrar";
+  if (!create) {
+    const reset = document.createElement("button");
+    reset.type = "button"; reset.className = "link"; reset.textContent = "Recuperar contrase�a";
+    reset.onclick = async () => {
+      try {
+        await sync.resetPassword(dlg.querySelector("#auth-email").value.trim());
+        dlg.querySelector("#dlg-err").textContent = "Si el correo existe, recibir�s un enlace para restablecer la contrase�a.";
+      } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
+    };
+    dlg.querySelector("#auth-password").after(reset);
+  }
 }
 
 /* ---------- events ---------- */
@@ -831,7 +905,7 @@ document.addEventListener("click", (e) => {
   }
   else if (act === "del-tx") {
     const tx = state.transactions.find((t) => t.id === id);
-    if (tx && confirm("¿Borrar este movimiento del Registro? El movimiento de la cuenta, si existe, se conservará.")) {
+    if (tx && confirm("�Borrar este movimiento del Registro? El movimiento de la cuenta, si existe, se conservar�.")) {
       state.transactions = state.transactions.filter((t) => t.id !== id);
       for (const a of state.accounts) for (const h of a.history) if (h.txId === id) h.txId = null;
       persist(); render(); void pruneReceipt(tx.receiptId);
@@ -851,9 +925,9 @@ document.addEventListener("click", (e) => {
   else if (act === "del-acc-move") {
     const a = state.accounts.find((x) => x.id === id);
     const h = a?.history.find((x) => x.id === b.dataset.mid);
-    if (h && confirm("¿Quitar este movimiento? El saldo de la cuenta se corrige" + (h.txId ? " y también se quita el de Movimientos." : "."))) {
+    if (h && confirm("�Quitar este movimiento? El saldo de la cuenta se corrige" + (h.txId ? " y tambi�n se quita el de Movimientos." : "."))) {
       const back = applyAccountMove(a.balanceMinor, h.kind === "in" ? "out" : "in", h.amountMinor);
-      if (back === null) { alert("No se puede quitar: el saldo quedaría negativo."); return; }
+      if (back === null) { alert("No se puede quitar: el saldo quedar�a negativo."); return; }
       a.balanceMinor = back.toString(); a.updatedAt = Date.now();
       a.history = a.history.filter((x) => x.id !== h.id);
       if (h.txId) state.transactions = state.transactions.filter((t) => t.id !== h.txId);
@@ -861,7 +935,7 @@ document.addEventListener("click", (e) => {
     }
   }
   else if (act === "del-account") {
-    if (confirm("¿Eliminar esta cuenta? Tus movimientos y deudas no se modifican.")) {
+    if (confirm("�Eliminar esta cuenta? Tus movimientos y deudas no se modifican.")) {
       const receipts = state.accounts.find((a) => a.id === id)?.history.map((h) => h.receiptId) || [];
       state.accounts = state.accounts.filter((x) => x.id !== id); persist(); render();
       receipts.forEach((rid) => void pruneReceipt(rid));
@@ -872,13 +946,13 @@ document.addEventListener("click", (e) => {
   else if (act === "pay-debt") payDebtDialog(id);
   else if (act === "del-debt") {
     const d = state.debts.find((x) => x.id === id);
-    if (d && confirm("¿Eliminar esta deuda y sus abonos? Los movimientos ya registrados se conservan.")) { state.debts = state.debts.filter((x) => x.id !== id); persist(); render(); }
+    if (d && confirm("�Eliminar esta deuda y sus abonos? Los movimientos ya registrados se conservan.")) { state.debts = state.debts.filter((x) => x.id !== id); persist(); render(); }
   }
   else if (act === "toggle-list") { const k = b.dataset.key; if (expandedLists.has(k)) expandedLists.delete(k); else expandedLists.add(k); render(); }
   else if (act === "del-pay") {
     const d = state.debts.find((x) => x.id === id);
     const pay = d?.payments.find((x) => x.id === b.dataset.pid);
-    if (pay && confirm("¿Quitar este abono?" + (pay.txId ? " También se quitará el movimiento que creó." : ""))) {
+    if (pay && confirm("�Quitar este abono?" + (pay.txId ? " Tambi�n se quitar� el movimiento que cre�." : ""))) {
       const receiptId = state.transactions.find((t) => t.id === pay.txId)?.receiptId;
       d.payments = d.payments.filter((x) => x.id !== pay.id);
       if (pay.txId) state.transactions = state.transactions.filter((t) => t.id !== pay.txId);
@@ -887,7 +961,7 @@ document.addEventListener("click", (e) => {
   }
   else if (act === "add-goal") addGoalDialog();
   else if (act === "contribute") contributeDialog(id);
-  else if (act === "del-goal") { if (confirm("¿Eliminar esta meta y sus aportes?")) { state.goals = state.goals.filter((g) => g.id !== id); persist(); render(); } }
+  else if (act === "del-goal") { if (confirm("�Eliminar esta meta y sus aportes?")) { state.goals = state.goals.filter((g) => g.id !== id); persist(); render(); } }
   else if (act === "swap") { [convertForm.from, convertForm.to] = [convertForm.to, convertForm.from]; render(); }
   else if (act === "settings") settingsDialog();
   else if (act === "cats") categoriesDialog();
@@ -937,5 +1011,17 @@ idbLoad().then((saved) => {
   if (!saved) return;
   const hasData = saved.transactions.length || saved.goals.length || saved.debts.length || saved.accounts.length;
   // localStorage wiped -> restore; both present -> keep whichever copy is newer
-  if (hadLocal ? (saved.rev || 0) > (state.rev || 0) : hasData) { state = saved; persist(); render(); }
+  if (hadLocal ? (saved.rev || 0) > (state.rev || 0) : hasData) { state = saved; save(state); render(); }
+}).finally(() => {
+  sync = createSync({
+    getState: () => state,
+    replaceState: async (data) => {
+      state = normalize({ ...state, ...data, settings: { ...state.settings, ...data.settings },
+        rates: { ...Object.fromEntries(Object.entries(state.rates).filter(([, r]) => !r?.manual)), ...data.rates } });
+      save(state); render();
+    },
+    getReceipt, putReceipt, onStatus: () => render(),
+  });
+  render();
 });
+
