@@ -488,8 +488,8 @@ function render() {
 /* ---------- dialogs ---------- */
 function dialog(html, onSubmit) {
   const dlg = $("#dlg");
-  dlg.innerHTML = `<form method="dialog" novalidate>${html}<div class="err-text" id="dlg-err" role="alert"></div>
-    <div class="actions"><button type="button" data-close>Cancelar</button><button class="primary" type="submit">Guardar</button></div></form>`;
+  dlg.innerHTML = `<form method="dialog" novalidate><div class="dialog-content">${html}<div class="err-text" id="dlg-err" role="alert"></div></div>
+    <div class="actions dialog-footer"><button type="button" data-close>Cancelar</button><button class="primary" type="submit">Guardar</button></div></form>`;
   const form = dlg.querySelector("form");
   dlg.querySelector("[data-close]").onclick = () => dlg.close();
   form.onsubmit = async (e) => {
@@ -784,7 +784,7 @@ function settingsDialog() {
   const dlg = dialog(`
     <h2>Cuenta y sincronización</h2>
     <p class="muted">${sync?.status || "Preparando sincronización"}${sync?.email ? ` · ${esc(sync.email)}` : ""}</p>
-    ${sync?.available ? `<div class="actions" style="margin-top:0">
+    ${sync?.available ? `<div class="actions sync-actions" style="margin-top:0">
       ${sync.signedIn ? `<button type="button" id="s-link" ${sync.linked ? "disabled" : ""}>Vincular este dispositivo</button><button type="button" id="s-verify">Ya verifiqué mi correo</button><button type="button" id="s-resend">Reenviar enlace</button><button type="button" id="s-out">Cerrar sesión</button>` :
       '<button type="button" id="s-login">Iniciar sesión</button><button type="button" id="s-register">Crear cuenta</button>'}
       ${sync.linked && sync.status.startsWith("Conflicto") ? '<button type="button" id="s-cloud">Usar versión de la nube</button>' : ""}
