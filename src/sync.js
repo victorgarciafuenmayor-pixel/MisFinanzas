@@ -85,8 +85,8 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
   async function linkingStep(description, work) {
     try { return await work(); }
     catch (error) {
-      if (error?.code === 'permission-denied') {
-        throw new Error(`Firebase denegó ${description}. No se cambiaron tus datos locales.`);
+      if (error?.code) {
+        throw new Error(`Firebase rechazó ${description} (${error.code}). No se cambiaron tus datos locales.`);
       }
       throw error;
     }

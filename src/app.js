@@ -222,7 +222,7 @@ function viewChart(set) {
     ${legend}${skipped ? `<p class="muted">${skipped} movimiento(s) no incluidos por falta de tasa.</p>` : ""}</div>`;
 }
 
-export const APP_VERSION = "2026.11.28-cuentas";
+export const APP_VERSION = "2026.12.08-sync-diagnostico";
 const BACKUP_DAYS = 7;
 function backupBanner() {
   if (!state.transactions.length && !state.goals.length && !state.debts.length && !state.accounts.length) return "";
@@ -784,6 +784,7 @@ function settingsDialog() {
   const dlg = dialog(`
     <h2>Cuenta y sincronización</h2>
     <p class="muted">${sync?.status || "Preparando sincronización"}${sync?.email ? ` · ${esc(sync.email)}` : ""}</p>
+      <p class="err-text" id="s-sync-error" role="alert" hidden></p>
     ${sync?.available ? `<div class="actions sync-actions" style="margin-top:0">
       ${sync.signedIn ? `<button type="button" id="s-link" ${sync.linked ? "disabled" : ""}>Vincular este dispositivo</button><button type="button" id="s-verify">Ya verifiqué mi correo</button><button type="button" id="s-resend">Reenviar enlace</button><button type="button" id="s-out">Cerrar sesión</button>` :
       '<button type="button" id="s-login">Iniciar sesión</button><button type="button" id="s-register">Crear cuenta</button>'}
@@ -822,6 +823,9 @@ function settingsDialog() {
     catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
   });
   dlg.querySelector("#s-link")?.addEventListener("click", async () => {
+    const button = dlg.querySelector("#s-link");
+    button.disabled = true;
+    button.textContent = "Vinculando…";
     try {
       const hasLocalData = state.transactions.length || state.accounts.length || state.debts.length || state.goals.length;
       if (hasLocalData && !(await exportBackup())) return;
@@ -829,9 +833,13 @@ function settingsDialog() {
       dlg.close(); render();
     }
     catch (err) {
-      const message = dlg.querySelector("#dlg-err");
+      const message = dlg.querySelector("#s-sync-error");
+      message.hidden = false;
       message.textContent = err.message || "No se pudo vincular.";
-      message.scrollIntoView({ block: "nearest" });
+      dlg.querySelector(".dialog-content").scrollTop = 0;
+    } finally {
+      button.disabled = sync.linked;
+      button.textContent = "Vincular este dispositivo";
     }
   });
   dlg.querySelector("#s-out")?.addEventListener("click", async () => {

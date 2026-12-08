@@ -1,9 +1,9 @@
 // App-shell cache so the app opens offline. Rate APIs are never cached here
 // (the app keeps the last known rates itself and shows how old they are).
-const CACHE = "vef-shell-v11";
+const CACHE = "vef-shell-v12";
 const SHELL = [
   "./", "index.html", "styles.css", "theme.css", "manifest.webmanifest",
-  "app.js?v=20261208-sync-diagnostic",
+  "app.js?v=20261208-sync-diagnostico-2",
   "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
 ];
 
