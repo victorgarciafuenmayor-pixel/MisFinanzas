@@ -828,7 +828,11 @@ function settingsDialog() {
       await sync.connect(hasLocalData);
       dlg.close(); render();
     }
-    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "No se pudo vincular."; }
+    catch (err) {
+      const message = dlg.querySelector("#dlg-err");
+      message.textContent = err.message || "No se pudo vincular.";
+      message.scrollIntoView({ block: "nearest" });
+    }
   });
   dlg.querySelector("#s-out")?.addEventListener("click", async () => {
     await sync.logout(); dlg.close(); render();

@@ -82,6 +82,15 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
     const snap = await getDocFromServer(cloudRef());
     return snap.exists() ? snap.data() : null;
   }
+  async function linkingStep(description, work) {
+    try { return await work(); }
+    catch (error) {
+      if (error?.code === 'permission-denied') {
+        throw new Error(`Firebase denegó ${description}. No se cambiaron tus datos locales.`);
+      }
+      throw error;
+    }
+  }
   function listen() {
     unsubscribe?.();
     unsubscribe = onSnapshot(cloudRef(), (snap) => {
@@ -163,36 +172,39 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
     if (!app || !user) throw new Error('Inicia sesión primero.');
     await user.reload();
     if (!user.emailVerified) throw new Error('Verifica tu correo antes de vincular los datos.');
-    await user.getIdToken(true);
+    const token = await user.getIdTokenResult(true);
+    if (token.claims.email_verified !== true) {
+      throw new Error('La sesión todavía no refleja el correo verificado. Cierra sesión y vuelve a entrar.');
+    }
     if (link && link.uid !== user.uid) throw new Error('Este dispositivo ya está vinculado a otra cuenta. Usa esa cuenta para proteger sus datos.');
-    const remote = await fetchCloud();
+    const remote = await linkingStep('la lectura de tu espacio privado', () => fetchCloud());
     const data = current();
     if (!remote) {
-      await uploadPhotos(data);
+      await linkingStep('la subida de una captura', () => uploadPhotos(data));
       if (JSON.stringify(current()) !== JSON.stringify(data)) throw new Error('Hubo cambios mientras se vinculaba. Inténtalo de nuevo.');
       const version = crypto.randomUUID();
-      await runTransaction(db, async (tx) => {
+      await linkingStep('la creación del estado privado', () => runTransaction(db, async (tx) => {
         const snap = await tx.get(cloudRef());
         if (snap.exists()) throw new Error('La nube cambió. Revisa antes de vincular.');
         tx.set(cloudRef(), { version, data, updatedAt: Date.now() });
-      });
+      }));
       saveLink({ uid: user.uid, version, baseline: data });
     } else if (hasFinancialData(data)) {
       if (!mergeExisting) throw new Error('Este dispositivo ya tiene registros. Haz un respaldo antes de combinar los datos.');
       const merged = mergeIndependent(remote.data, data);
       if (new TextEncoder().encode(JSON.stringify(merged)).length > SIZE_LIMIT) throw new Error('Los datos combinados superan el límite de sincronización.');
-      await uploadPhotos(merged, receiptIds(remote.data));
+      await linkingStep('la subida de una captura', () => uploadPhotos(merged, receiptIds(remote.data)));
       const version = crypto.randomUUID();
-      await runTransaction(db, async (tx) => {
+      await linkingStep('la combinación en tu espacio privado', () => runTransaction(db, async (tx) => {
         const snap = await tx.get(cloudRef());
         if (!snap.exists() || snap.data().version !== remote.version) throw new Error('La nube cambió durante la combinación. Inténtalo de nuevo.');
         tx.set(cloudRef(), { version, data: merged, updatedAt: Date.now() });
-      });
-      await downloadPhotos(merged);
+      }));
+      await linkingStep('la descarga de una captura', () => downloadPhotos(merged));
       await replaceState(merged);
       saveLink({ uid: user.uid, version, baseline: merged });
     } else {
-      await downloadPhotos(remote.data);
+      await linkingStep('la descarga de una captura', () => downloadPhotos(remote.data));
       await replaceState(remote.data);
       saveLink({ uid: user.uid, version: remote.version, baseline: remote.data });
     }
