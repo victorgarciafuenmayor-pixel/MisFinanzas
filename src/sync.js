@@ -23,6 +23,7 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
   let pendingRemote = null;
   let timer = null;
   let unsubscribe = null;
+  let authReady = false;
   let status = app ? 'Sesión no iniciada' : 'Configuración de nube pendiente';
   const update = (message) => { status = message; onStatus?.(); };
   const cloudRef = () => doc(db, 'users', user.uid, 'private', 'state');
@@ -255,13 +256,15 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
   }
   if (auth) onAuthStateChanged(auth, (next) => {
     user = next;
-    if (linked()) { listen(); void push(); }
+    authReady = true;
+    if (linked()) { listen(); update('Sincronizado'); void push(); }
     else update(next ? 'Sesión iniciada. Vincula este dispositivo.' : 'Sesión no iniciada');
   });
   window.addEventListener('online', () => { if (linked()) void push(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && linked()) void push(); });
   return {
     available: !!app, get status() { return status; }, get email() { return user?.email || ''; },
+    get authReady() { return authReady; },
     get linked() { return linked(); }, get locked() { return locked(); },
     get signedIn() { return !!user; }, get hasLink() { return !!link; },
     changed, login, connect, logout, resolveByCloud, verify, resendVerification, resetPassword,
