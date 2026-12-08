@@ -1,6 +1,8 @@
 # Mis Finanzas VE
 
-PWA de finanzas personales para Venezuela, pensada para iPhone. Sin build, sin dependencias, sin servidor propio.
+PWA de finanzas personales para Venezuela. Se publica con un build estático en GitHub Pages. La sincronización opcional usa Firebase Authentication y Cloud Firestore.
+
+Para configurar la sincronización privada, consulta [SYNC.md](SYNC.md). La actualización conserva los datos locales de todas las instalaciones hasta que cada persona vincula su cuenta.
 
 ## Funciones
 
@@ -15,7 +17,7 @@ PWA de finanzas personales para Venezuela, pensada para iPhone. Sin build, sin d
 
 ## Instalar en el iPhone
 
-1. Publica la carpeta en cualquier hosting estático con HTTPS (GitHub Pages, Netlify, Cloudflare Pages…). Los service workers y la instalación requieren HTTPS.
+1. Ejecuta `npm ci && npm run build` y publica `_site/` en cualquier hosting estático con HTTPS (GitHub Pages, Netlify, Cloudflare Pages…). Los service workers y la instalación requieren HTTPS.
 2. Abre la URL en **Safari** → Compartir → **Añadir a pantalla de inicio**.
 
 Local: `npm start` (sirve en http://localhost:8080) y `npm test` para las pruebas.
@@ -35,12 +37,12 @@ Cada fuente falla por separado: si una cae, se muestra el último valor guardado
 
 Los datos se guardan en el iPhone en dos copias (`localStorage` e IndexedDB); si iOS borra una, la app se recupera de la otra, y pide al navegador almacenamiento persistente. Instalada en la pantalla de inicio, iOS la trata mucho mejor que en una pestaña de Safari.
 
-Eso **no** protege contra borrar la app, cambiar de teléfono o limpiar los datos del sitio. Para eso están el respaldo (se guarda en Archivos / iCloud Drive con la hoja de compartir) y un aviso cada 7 días. Sincronización automática entre dispositivos requeriría cuentas y backend; no existe todavía.
+Eso **no** protege contra borrar la app, cambiar de teléfono o limpiar los datos del sitio. Para eso están el respaldo (se guarda en Archivos / iCloud Drive con la hoja de compartir) y un aviso cada 7 días. La sincronización entre dispositivos está disponible de forma opcional cuando se configura el proyecto Firebase; consulta SYNC.md.
 
 Los montos se guardan como enteros (centavos) y las tasas con 8 decimales usando `BigInt`; no se usa coma flotante para dinero.
 
 ## Pendiente / ideas
 
 - Fuente propia/alternativa para BCV y paralelo (menos dependencia de un servicio comunitario).
-- Sincronización entre dispositivos y notificaciones push (requieren backend).
+- Notificaciones push.
 - Editar movimientos; categorías propias; gráficos.

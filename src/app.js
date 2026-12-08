@@ -5,6 +5,7 @@ import {
 import { fetchRates } from "./rates.js";
 import { load, save, uid, hasLocal, idbLoad, normalize, putReceipt, getReceipt, deleteReceipt, allReceipts, replaceReceipts } from "./store.js";
 import { createAccountsPdf } from "./report.js";
+import { createSync } from "./sync.js";
 
 const REFRESH_MS = 60_000;
 const STALE_MS = 15 * 60_000;
@@ -20,6 +21,7 @@ const RATE_CARDS = [
 
 const hadLocal = hasLocal();
 let state = load();
+let sync = null;
 let tab = "rates";
 let rateErrors = {};
 let loading = false;
@@ -51,12 +53,12 @@ function expandableList(key, items, renderRow, wrapStyle = "margin-top:10px", pr
   return `<div style="${wrapStyle}"><div ${open ? 'style="max-height:45vh;overflow-y:auto"' : ""}>${shown.map(renderRow).join("")}</div>${toggle}</div>`;
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const persist = () => save(state);
+const persist = () => { const saved = save(state); sync?.changed(); return saved; };
 const today = () => new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD in local time
 
 const receiptFields = (id) => `<label for="f-receipt">Captura del movimiento (opcional)</label>
   <input id="f-receipt" name="receipt" type="file" accept="image/png,image/jpeg,image/webp">
-  <p class="muted">PNG, JPG o WebP. Se guarda en este dispositivo y en el respaldo.</p>
+  <p class="muted">PNG, JPG o WebP. Se guarda en este dispositivo, en el respaldo y, si vinculas tu cuenta, en tu espacio privado de sincronización.</p>
   ${id ? `<div class="actions"><button type="button" class="link" data-view-receipt="${esc(id)}">Ver captura actual</button></div>
     <label class="receipt-remove"><input type="checkbox" name="removeReceipt"> Quitar captura actual</label>` : ""}`;
 const usedReceiptIds = (data = state) => new Set([
@@ -476,7 +478,9 @@ function render() {
   });
   const views = { rates: viewRates, tx: viewTx, convert: viewConvert, accounts: viewAccounts, debts: viewDebts, goals: viewGoals };
   const keep = document.activeElement?.id;
-  $("#view").innerHTML = views[tab]();
+  $("#view").innerHTML = localStorage.getItem("vef.sync.link.v1") && (!sync || sync.locked)
+    ? `<div class="card"><h2>Datos protegidos</h2><p>Inicia sesión con la cuenta vinculada para ver tus datos en este dispositivo. Los registros locales siguen guardados.</p><button class="primary" data-act="settings">Iniciar sesión</button></div>`
+    : views[tab]();
   if (keep && tab === "convert") { const el = document.getElementById(keep); if (el) { el.focus(); if (el.setSelectionRange && el.type !== "number") try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* n/a */ } } }
   renderStatus();
 }
@@ -769,7 +773,24 @@ function categoriesDialog(type = "expense") {
 }
 
 function settingsDialog() {
+  if (localStorage.getItem("vef.sync.link.v1") && (!sync || sync.locked)) {
+    const dlg = dialog(`<h2>Datos protegidos</h2>
+      <p class="muted">Inicia sesión con la cuenta vinculada para volver a ver tus datos. Permanecen guardados en este dispositivo.</p>
+      ${sync?.available ? '<button type="button" id="s-login">Iniciar sesión</button>' : '<p>La configuración de nube no está disponible.</p>'}`, () => {});
+    dlg.querySelector('button[type="submit"]').hidden = true;
+    dlg.querySelector("#s-login")?.addEventListener("click", () => signInDialog(false));
+    return;
+  }
   const dlg = dialog(`
+    <h2>Cuenta y sincronización</h2>
+    <p class="muted">${sync?.status || "Preparando sincronización"}${sync?.email ? ` · ${esc(sync.email)}` : ""}</p>
+    ${sync?.available ? `<div class="actions" style="margin-top:0">
+      ${sync.signedIn ? `<button type="button" id="s-link" ${sync.linked ? "disabled" : ""}>Vincular este dispositivo</button><button type="button" id="s-verify">Ya verifiqué mi correo</button><button type="button" id="s-resend">Reenviar enlace</button><button type="button" id="s-out">Cerrar sesión</button>` :
+      '<button type="button" id="s-login">Iniciar sesión</button><button type="button" id="s-register">Crear cuenta</button>'}
+      ${sync.linked && sync.status.startsWith("Conflicto") ? '<button type="button" id="s-cloud">Usar versión de la nube</button>' : ""}
+    </div>
+    <p class="muted">Vincula primero el dispositivo que tiene tus registros. En el segundo, inicia sesión con la misma cuenta. Si ambos contienen registros, haz un respaldo antes de decidir cuál conservar.</p>` :
+      '<p class="muted">La sincronización aún no está configurada. Tus datos locales permanecen disponibles.</p>'}
     <label for="s-theme">Apariencia</label>
     <select id="s-theme" name="theme"><option value="system" ${(state.settings.theme || "system") === "system" ? "selected" : ""}>Según el teléfono</option><option value="light" ${state.settings.theme === "light" ? "selected" : ""}>Claro</option><option value="dark" ${state.settings.theme === "dark" ? "selected" : ""}>Oscuro</option></select>
     <label for="s-val">Valorar el balance con</label>
@@ -790,6 +811,36 @@ function settingsDialog() {
     if (raw !== state.settings.parallelAdjust) { state.settings.parallelAdjust = raw; setTimeout(refreshRates, 0); }
   });
   dlg.querySelector("#s-exp").onclick = () => exportBackup().then((ok) => ok && render()).catch(() => { dlg.querySelector("#dlg-err").textContent = "No se pudo crear el respaldo."; });
+  dlg.querySelector("#s-login")?.addEventListener("click", () => signInDialog(false));
+  dlg.querySelector("#s-register")?.addEventListener("click", () => signInDialog(true));
+  dlg.querySelector("#s-verify")?.addEventListener("click", async () => {
+    try { await sync.verify(); dlg.close(); settingsDialog(); }
+    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
+  });
+  dlg.querySelector("#s-resend")?.addEventListener("click", async () => {
+    try { await sync.resendVerification(); dlg.querySelector("#dlg-err").textContent = "Revisa tu correo."; }
+    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
+  });
+  dlg.querySelector("#s-link")?.addEventListener("click", async () => {
+    try {
+      const hasLocalData = state.transactions.length || state.accounts.length || state.debts.length || state.goals.length;
+      if (hasLocalData && !(await exportBackup())) return;
+      await sync.connect(hasLocalData);
+      dlg.close(); render();
+    }
+    catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "No se pudo vincular."; }
+  });
+  dlg.querySelector("#s-out")?.addEventListener("click", async () => {
+    await sync.logout(); dlg.close(); render();
+  });
+  dlg.querySelector("#s-cloud")?.addEventListener("click", async () => {
+    try {
+      const ok = await exportBackup();
+      if (!ok) return;
+      if (!confirm("Se guardó una copia de este dispositivo. ¿Usar ahora la versión de la nube?")) return;
+      await sync.resolveByCloud(); dlg.close(); render();
+    } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "No se pudo recuperar la nube."; }
+  });
   const file = dlg.querySelector("#s-file");
   dlg.querySelector("#s-imp").onclick = () => file.click();
   file.onchange = async () => {
@@ -797,6 +848,29 @@ function settingsDialog() {
       await restoreBackup(await file.files[0].text());
     } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message || "Archivo de respaldo inválido."; }
   };
+}
+
+function signInDialog(create) {
+  $("#dlg").close();
+  const dlg = dialog(`<h2>${create ? "Crear cuenta" : "Iniciar sesión"}</h2>
+    <label for="auth-email">Correo electrónico</label><input id="auth-email" name="email" type="email" autocomplete="username" required>
+    <label for="auth-password">Contraseña</label><input id="auth-password" name="password" type="password" autocomplete="${create ? "new-password" : "current-password"}" required minlength="${create ? 12 : 1}">
+    <p class="muted">Usa la misma cuenta en tus dispositivos. La contraseña nunca se guarda en el código de la app.</p>`, async ({ email, password }) => {
+    if (!email || !password) return "Escribe tu correo y contraseña.";
+    await sync.login(email.trim(), password, create);
+  });
+  dlg.querySelector('button[type="submit"]').textContent = create ? "Crear cuenta" : "Entrar";
+  if (!create) {
+    const reset = document.createElement("button");
+    reset.type = "button"; reset.className = "link"; reset.textContent = "Recuperar contraseña";
+    reset.onclick = async () => {
+      try {
+        await sync.resetPassword(dlg.querySelector("#auth-email").value.trim());
+        dlg.querySelector("#dlg-err").textContent = "Si el correo existe, recibirás un enlace para restablecer la contraseña.";
+      } catch (err) { dlg.querySelector("#dlg-err").textContent = err.message; }
+    };
+    dlg.querySelector("#auth-password").after(reset);
+  }
 }
 
 /* ---------- events ---------- */
@@ -937,5 +1011,16 @@ idbLoad().then((saved) => {
   if (!saved) return;
   const hasData = saved.transactions.length || saved.goals.length || saved.debts.length || saved.accounts.length;
   // localStorage wiped -> restore; both present -> keep whichever copy is newer
-  if (hadLocal ? (saved.rev || 0) > (state.rev || 0) : hasData) { state = saved; persist(); render(); }
+  if (hadLocal ? (saved.rev || 0) > (state.rev || 0) : hasData) { state = saved; save(state); render(); }
+}).finally(() => {
+  sync = createSync({
+    getState: () => state,
+    replaceState: async (data) => {
+      state = normalize({ ...state, ...data, settings: { ...state.settings, ...data.settings },
+        rates: { ...Object.fromEntries(Object.entries(state.rates).filter(([, r]) => !r?.manual)), ...data.rates } });
+      save(state); render();
+    },
+    getReceipt, putReceipt, onStatus: () => render(),
+  });
+  render();
 });
