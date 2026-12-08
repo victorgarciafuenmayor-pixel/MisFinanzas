@@ -222,7 +222,7 @@ function viewChart(set) {
     ${legend}${skipped ? `<p class="muted">${skipped} movimiento(s) no incluidos por falta de tasa.</p>` : ""}</div>`;
 }
 
-export const APP_VERSION = "2026.12.08-sync-respaldo";
+export const APP_VERSION = "2026.12.08-escritorio-sesion";
 const BACKUP_DAYS = 7;
 function backupBanner() {
   if (!state.transactions.length && !state.goals.length && !state.debts.length && !state.accounts.length) return "";
@@ -497,6 +497,7 @@ function render() {
 /* ---------- dialogs ---------- */
 function dialog(html, onSubmit) {
   const dlg = $("#dlg");
+  delete dlg.dataset.syncGate;
   dlg.innerHTML = `<form method="dialog" novalidate><div class="dialog-content">${html}<div class="err-text" id="dlg-err" role="alert"></div></div>
     <div class="actions dialog-footer"><button type="button" data-close>Cancelar</button><button class="primary" type="submit">Guardar</button></div></form>`;
   const form = dlg.querySelector("form");
@@ -783,9 +784,11 @@ function categoriesDialog(type = "expense") {
 
 function settingsDialog() {
   if (localStorage.getItem("vef.sync.link.v1") && (!sync || sync.locked)) {
+    const restoring = !sync?.authReady;
     const dlg = dialog(`<h2>Datos protegidos</h2>
-      <p class="muted">Inicia sesión con la cuenta vinculada para volver a ver tus datos. Permanecen guardados en este dispositivo.</p>
-      ${sync?.available ? '<button type="button" id="s-login">Iniciar sesión</button>' : '<p>La configuración de nube no está disponible.</p>'}`, () => {});
+      <p class="muted">${restoring ? 'Recuperando tu sesión…' : 'Inicia sesión con la cuenta vinculada para volver a ver tus datos. Permanecen guardados en este dispositivo.'}</p>
+      ${sync?.available && !restoring ? '<button type="button" id="s-login">Iniciar sesión</button>' : !sync?.available ? '<p>La configuración de nube no está disponible.</p>' : ''}`, () => {});
+    dlg.dataset.syncGate = "1";
     dlg.querySelector('button[type="submit"]').hidden = true;
     dlg.querySelector("#s-login")?.addEventListener("click", () => signInDialog(false));
     return;
@@ -1044,7 +1047,14 @@ idbLoad().then((saved) => {
         rates: { ...Object.fromEntries(Object.entries(state.rates).filter(([, r]) => !r?.manual)), ...data.rates } });
       save(state); render();
     },
-    getReceipt, putReceipt, onStatus: () => render(),
+    getReceipt, putReceipt, onStatus: () => {
+      render();
+      const dlg = $("#dlg");
+      if (dlg.open && dlg.dataset.syncGate === "1" && sync?.authReady) {
+        dlg.close();
+        settingsDialog();
+      }
+    },
   });
   render();
 });
