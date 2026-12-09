@@ -22,9 +22,20 @@ export function receiptIds(data) {
   ].filter(Boolean))];
 }
 
+// Firestore may return map fields in a different order from localStorage.
+// Array order is preserved because it controls the order of same-day entries.
+export function sameData(a, b) {
+  const canonical = (value) => Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
+      : value;
+  return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+}
+
 export function canReplaceLocal(local, remote, baseline) {
-  return JSON.stringify(sharedData(local)) === JSON.stringify(baseline) ||
-    JSON.stringify(sharedData(local)) === JSON.stringify(remote);
+  const current = sharedData(local);
+  return sameData(current, baseline) || sameData(current, remote);
 }
 
 // Merge separate installations by stable IDs. Divergent edits to one record
@@ -35,7 +46,7 @@ export function mergeIndependent(cloud, local) {
     const byId = new Map(cloud[key].map((item) => [item.id, item]));
     for (const item of local[key]) {
       const previous = byId.get(item.id);
-      if (previous && JSON.stringify(previous) !== JSON.stringify(item)) {
+      if (previous && !sameData(previous, item)) {
         throw new Error(`La misma entrada de ${key} tiene cambios diferentes en los dos dispositivos. Ningún dato fue reemplazado.`);
       }
       if (!previous) byId.set(item.id, item);

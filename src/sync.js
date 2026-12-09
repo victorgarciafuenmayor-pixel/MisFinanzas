@@ -7,7 +7,7 @@ import {
   getFirestore, doc, getDocFromServer, setDoc, onSnapshot, runTransaction,
 } from 'firebase/firestore';
 import { firebaseConfig } from './firebase-config.js';
-import { sharedData, hasFinancialData, receiptIds, canReplaceLocal, mergeIndependent } from './sync-core.js';
+import { sharedData, hasFinancialData, receiptIds, canReplaceLocal, mergeIndependent, sameData } from './sync-core.js';
 
 const LINK_KEY = 'vef.sync.link.v1';
 const SIZE_LIMIT = 900_000; // Leave room below Firestore's per-document limit.
@@ -134,7 +134,7 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
     if (!linked() || busy) return;
     if (!navigator.onLine) { update('Sin conexión. Cambios pendientes en este dispositivo.'); return; }
     const data = current();
-    if (JSON.stringify(data) === JSON.stringify(link.baseline)) return;
+    if (sameData(data, link.baseline)) return;
     if (new TextEncoder().encode(JSON.stringify(data)).length > SIZE_LIMIT) {
       update('Los datos superan el límite de esta versión de sincronización.');
       return;
@@ -161,7 +161,7 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
     } finally {
       busy = false;
       resumePendingRemote();
-      if (linked() && status === 'Sincronizado' && JSON.stringify(current()) !== JSON.stringify(link.baseline)) changed();
+      if (linked() && status === 'Sincronizado' && !sameData(current(), link.baseline)) changed();
     }
   }
   function changed() {
@@ -182,7 +182,7 @@ export function createSync({ getState, replaceState, getReceipt, putReceipt, onS
     const data = current();
     if (!remote) {
       await linkingStep('la subida de una captura', () => uploadPhotos(data));
-      if (JSON.stringify(current()) !== JSON.stringify(data)) throw new Error('Hubo cambios mientras se vinculaba. Inténtalo de nuevo.');
+      if (!sameData(current(), data)) throw new Error('Hubo cambios mientras se vinculaba. Inténtalo de nuevo.');
       const version = crypto.randomUUID();
       await linkingStep('la creación del estado privado', () => runTransaction(db, async (tx) => {
         const snap = await tx.get(cloudRef());
