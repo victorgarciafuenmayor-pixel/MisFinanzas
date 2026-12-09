@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sharedData, canReplaceLocal, mergeIndependent, receiptIds } from '../src/sync-core.js';
+import { sharedData, canReplaceLocal, mergeIndependent, receiptIds, sameData } from '../src/sync-core.js';
+import { defaultState, normalize } from '../src/store.js';
 
 const empty = () => ({
   transactions: [], debts: [], accounts: [], goals: [],
@@ -14,6 +15,23 @@ test('a new device with unchanged data can safely accept a cloud update', () => 
   assert.equal(canReplaceLocal(local, remote, baseline), true);
   local.accounts.push({ id: 'a2', name: 'Efectivo', history: [] });
   assert.equal(canReplaceLocal(local, remote, baseline), false);
+});
+
+test('field order changed by Firestore does not create a false conflict', () => {
+  const original = defaultState();
+  original.accounts.push({ id: 'a1', name: 'Caja', currency: 'USD', balanceMinor: '1000', updatedAt: 1, history: [] });
+  const baseline = sharedData(original);
+  const reorder = (value) => Array.isArray(value) ? value.map(reorder)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, reorder(value[key])]))
+      : value;
+  const remote = reorder({ ...baseline, accounts: [...baseline.accounts,
+    { id: 'a2', name: 'Tienda', currency: 'USD', balanceMinor: '2000', updatedAt: 2, history: [] }] });
+  const local = normalize({ ...original, ...baseline, settings: { ...original.settings, ...baseline.settings } });
+  assert.equal(canReplaceLocal(local, remote, reorder(baseline)), true);
+  assert.equal(sameData(sharedData(local), reorder(baseline)), true);
+  local.accounts[0].balanceMinor = '900';
+  assert.equal(canReplaceLocal(local, remote, reorder(baseline)), false);
 });
 
 test('separate local records merge without replacing either side', () => {
