@@ -633,9 +633,9 @@ function accountDialog(existing = null) {
     <div class="seg" id="a-curseg">${CURRENCIES.map((c) => `<button type="button" data-c="${c}">${c === "VES" ? "Bs." : c}</button>`).join("")}</div>
     <label for="a-bal">Saldo actual</label><input id="a-bal" name="balance" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${existing ? esc(minorToInput(BigInt(existing.balanceMinor))) : ""}">`, (d) => {
     const name = (d.name || "").trim();
-    const bal = parseAmount(d.balance);
+    const bal = parseSignedAmount(d.balance);
     if (!name) return "Ponle un nombre a la cuenta.";
-    if (bal === null) return "Escribe el saldo (puede ser 0).";
+    if (bal === null) return "Escribe un saldo válido (puede ser positivo, cero o negativo).";
     const changed = !existing || existing.balanceMinor !== bal.toString() || existing.currency !== d.currency;
     const rec = { name, currency: d.currency, balanceMinor: bal.toString() };
     if (existing) Object.assign(existing, rec, changed ? { updatedAt: Date.now() } : {});
@@ -665,7 +665,6 @@ function accountMoveDialog(id, existing = null) {
     if (m === null || m <= 0n) return "Escribe un monto mayor que cero.";
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date)) return "Fecha inválida.";
     const next = reviseAccountBalance(acc.balanceMinor, existing, kind, m);
-    if (next === null) return "El cambio dejaría el saldo de la cuenta negativo. Ajusta el monto.";
     const oldReceipt = existing?.receiptId;
     const receiptId = await selectedReceiptId(oldReceipt, d.receipt, !!d.removeReceipt);
     let txId = existing?.txId ?? null;
@@ -689,7 +688,7 @@ function accountMoveDialog(id, existing = null) {
     cat.innerHTML = catsFor(kind === "in" ? "income" : "expense").map((c) => `<option ${c === linked?.category ? "selected" : ""}>${esc(c)}</option>`).join("");
     const m = parseAmount(amt.value);
     const next = m && m > 0n ? reviseAccountBalance(acc.balanceMinor, existing, kind, m) : undefined;
-    after.textContent = next === undefined ? "" : next === null ? "El saldo quedaría negativo." : `Saldo después: ${formatMinor(next, acc.currency)}`;
+    after.textContent = next === undefined ? "" : `Saldo después: ${formatMinor(next, acc.currency)}${next < 0n ? " · saldo negativo" : ""}`;
   };
   dlg.querySelectorAll("#m-kind button").forEach((b) => (b.onclick = () => { kind = b.dataset.k; paint(); }));
   amt.addEventListener("input", paint);
@@ -703,8 +702,8 @@ function balanceDialog(id) {
   if (!acc) return;
   dialog(`<p>Saldo de <b>${esc(acc.name)}</b><br><span class="muted">Anterior: ${formatMinor(BigInt(acc.balanceMinor), acc.currency)}</span></p>
     <label for="b-bal">Nuevo saldo (${acc.currency === "VES" ? "Bs." : acc.currency})</label><input id="b-bal" name="balance" inputmode="decimal" autocomplete="off" value="${esc(minorToInput(BigInt(acc.balanceMinor)))}">`, (d) => {
-    const bal = parseAmount(d.balance);
-    if (bal === null) return "Escribe un saldo válido (puede ser 0).";
+    const bal = parseSignedAmount(d.balance);
+    if (bal === null) return "Escribe un saldo válido (puede ser positivo, cero o negativo).";
     acc.balanceMinor = bal.toString();
     acc.updatedAt = Date.now();
   });
@@ -954,7 +953,6 @@ document.addEventListener("click", (e) => {
     const h = a?.history.find((x) => x.id === b.dataset.mid);
     if (h && confirm("¿Quitar este movimiento? El saldo de la cuenta se corrige" + (h.txId ? " y también se quita el de Movimientos." : "."))) {
       const back = applyAccountMove(a.balanceMinor, h.kind === "in" ? "out" : "in", h.amountMinor);
-      if (back === null) { alert("No se puede quitar: el saldo quedaría negativo."); return; }
       a.balanceMinor = back.toString(); a.updatedAt = Date.now();
       a.history = a.history.filter((x) => x.id !== h.id);
       if (h.txId) state.transactions = state.transactions.filter((t) => t.id !== h.txId);
