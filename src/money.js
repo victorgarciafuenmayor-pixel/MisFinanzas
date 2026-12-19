@@ -29,6 +29,16 @@ export function parseDecimal(input, scale) {
 }
 
 export const parseAmount = (x) => parseDecimal(x, 2);
+/** Parse a signed monetary amount for account balances; transaction amounts remain positive-only. */
+export function parseSignedAmount(input) {
+  const raw = String(input ?? "").trim();
+  if (!raw) return null;
+  const negative = raw.startsWith("-");
+  const unsigned = negative ? raw.slice(1).trim() : raw;
+  if (!unsigned || unsigned.startsWith("-")) return null;
+  const amount = parseAmount(unsigned);
+  return amount === null ? null : negative ? -amount : amount;
+}
 export const parseRate = (x) => {
   const v = parseDecimal(x, RATE_SCALE);
   return v !== null && v > 0n ? v : null;
@@ -163,7 +173,7 @@ export function accountsTotal(accounts, rates) {
   return { total, skipped };
 }
 
-/** New account balance after an outflow ("out") or deposit ("in"); null if it would go below zero. */
+/** New account balance after an outflow ("out") or deposit ("in"); negative balances are allowed. */
 export function applyAccountMove(balanceMinor, kind, amountMinor) {
   const next = BigInt(balanceMinor) + (kind === "in" ? BigInt(amountMinor) : -BigInt(amountMinor));
   return next < 0n ? null : next;
