@@ -176,7 +176,7 @@ export function accountsTotal(accounts, rates) {
 /** New account balance after an outflow ("out") or deposit ("in"); negative balances are allowed. */
 export function applyAccountMove(balanceMinor, kind, amountMinor) {
   const next = BigInt(balanceMinor) + (kind === "in" ? BigInt(amountMinor) : -BigInt(amountMinor));
-  return next < 0n ? null : next;
+  return next;
 }
 
 /** Replace a recorded account movement while preserving all later manual balance changes. */
