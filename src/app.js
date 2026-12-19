@@ -1,5 +1,5 @@
 import {
-  CURRENCIES, SYMBOLS, parseAmount, parseRate, parseDecimal, formatMinor, formatRate, formatScaled, minorToInput,
+  CURRENCIES, SYMBOLS, parseAmount, parseSignedAmount, parseRate, parseDecimal, formatMinor, formatRate, formatScaled, minorToInput,
   convert, balances, totalIn, goalProgress, expensesByCategory, debtProgress, debtTotals, accountsTotal, applyAccountMove, reviseAccountBalance,
 } from "./money.js";
 import { fetchRates } from "./rates.js";
@@ -222,7 +222,7 @@ function viewChart(set) {
     ${legend}${skipped ? `<p class="muted">${skipped} movimiento(s) no incluidos por falta de tasa.</p>` : ""}</div>`;
 }
 
-export const APP_VERSION = "2026.12.09-sync-automatico";
+export const APP_VERSION = "2026.12.19-saldos-negativos";
 const BACKUP_DAYS = 7;
 function backupBanner() {
   if (!state.transactions.length && !state.goals.length && !state.debts.length && !state.accounts.length) return "";
@@ -373,7 +373,7 @@ function viewAccounts() {
   const { total, skipped } = accountsTotal(state.accounts, set);
   const cards = state.accounts.length ? state.accounts.map((a) => `
     <div class="card"><div class="row"><div class="grow"><b>${esc(a.name)}</b><div class="muted">${a.currency === "VES" ? "Bs." : a.currency} · actualizado ${esc(ageText(a.updatedAt))}</div></div>
-      <div class="big" style="font-size:24px">${formatMinor(BigInt(a.balanceMinor), a.currency)}</div></div>
+      <div class="big ${BigInt(a.balanceMinor) < 0n ? "expense" : ""}" style="font-size:24px">${formatMinor(BigInt(a.balanceMinor), a.currency)}</div></div>
       ${hist(a)}
       <div class="actions"><button class="primary" data-act="acc-move" data-id="${esc(a.id)}">Registrar gasto o depósito</button></div>
       <div class="actions" style="margin-top:8px"><button data-act="set-balance" data-id="${esc(a.id)}">Actualizar saldo</button>
