@@ -184,5 +184,5 @@ export function reviseAccountBalance(balanceMinor, previous, kind, amountMinor) 
   const oldDelta = previous ? (previous.kind === "in" ? 1n : -1n) * BigInt(previous.amountMinor) : 0n;
   const newDelta = (kind === "in" ? 1n : -1n) * BigInt(amountMinor);
   const next = BigInt(balanceMinor) - oldDelta + newDelta;
-  return next < 0n ? null : next;
+  return next;
 }
